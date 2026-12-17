@@ -1293,4 +1293,64 @@ class MeteoDomainTests {
         assertEquals("Do wschodu: 6h 15m", summer.remainingOrUntilLabel)
         assertTrue(summer.solarElevationAt(summer.noonFrac) > winter.solarElevationAt(winter.noonFrac))
     }
+
+    @Test
+    fun `mergeWithFallbackState preserves cached IMGW alerts when only IMGW fetch fails`() {
+        val cachedImgw = com.example.model.RegionalAlert(
+            id = "imgw-m-1",
+            source = "IMGW-Meteo",
+            category = com.example.model.RegionalAlertCategory.METEO,
+            title = "Silny wiatr",
+            shortcut = "IMGW-PIB",
+            content = "Porywy do 85 km/h",
+            severity = com.example.model.RegionalAlertSeverity.MEDIUM,
+            degree = 2,
+            provinces = listOf(com.example.model.VoivodeshipId.MAZOWIECKIE),
+            validFrom = "2026-12-17 00:00:00",
+            validTo = "2099-12-17 23:00:00"
+        )
+        val cachedHydro = com.example.model.RegionalAlert(
+            id = "imgw-h-1",
+            source = "IMGW-Hydro",
+            category = com.example.model.RegionalAlertCategory.HYDRO,
+            title = "Gwałtowny wzrost stanów wody",
+            shortcut = "IMGW-PIB Hydro",
+            content = "",
+            severity = com.example.model.RegionalAlertSeverity.LOW,
+            degree = 1,
+            provinces = listOf(com.example.model.VoivodeshipId.MALOPOLSKIE),
+            validFrom = "2026-12-17 00:00:00",
+            validTo = "2099-12-17 23:00:00"
+        )
+        val prev = com.example.model.RegionalWarningsState(
+            alerts = listOf(cachedImgw),
+            notices = listOf(cachedHydro),
+            rsoLoaded = true,
+            imgwLoaded = true
+        )
+        val partialFetch = com.example.model.RegionalWarningsState(
+            alerts = emptyList(),
+            notices = emptyList(),
+            rsoLoaded = true,
+            imgwLoaded = false
+        )
+
+        val preserved = com.example.data.network.RsoService.mergeWithFallbackState(prev, partialFetch)
+        assertEquals(1, preserved.alerts.size)
+        assertEquals("imgw-m-1", preserved.alerts[0].id)
+        assertEquals(1, preserved.notices.size)
+        assertEquals("imgw-h-1", preserved.notices[0].id)
+        assertFalse(preserved.imgwLoaded)
+
+        val completeEmptyFetch = com.example.model.RegionalWarningsState(
+            alerts = emptyList(),
+            notices = emptyList(),
+            rsoLoaded = true,
+            imgwLoaded = true
+        )
+        val cleared = com.example.data.network.RsoService.mergeWithFallbackState(prev, completeEmptyFetch)
+        assertTrue(cleared.alerts.isEmpty())
+        assertTrue(cleared.notices.isEmpty())
+        assertTrue(cleared.imgwLoaded)
+    }
 }

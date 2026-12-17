@@ -17,6 +17,7 @@ data class CachedWeatherRecord(
 
 data class CachedRsoRecord(
     val alerts: List<RegionalAlert> = emptyList(),
+    val notices: List<RegionalAlert> = emptyList(),
     val fetchedAtMs: Long = 0L,
     val rsoLoaded: Boolean = false,
     val imgwLoaded: Boolean = false
@@ -143,6 +144,7 @@ object WeatherCacheStore {
     fun saveRso(
         context: Context,
         alerts: List<RegionalAlert>,
+        notices: List<RegionalAlert> = emptyList(),
         fetchedAtMs: Long = System.currentTimeMillis(),
         rsoLoaded: Boolean = false,
         imgwLoaded: Boolean = false
@@ -151,6 +153,7 @@ object WeatherCacheStore {
             runCatching {
                 val record = CachedRsoRecord(
                     alerts = alerts,
+                    notices = notices,
                     fetchedAtMs = fetchedAtMs,
                     rsoLoaded = rsoLoaded,
                     imgwLoaded = imgwLoaded

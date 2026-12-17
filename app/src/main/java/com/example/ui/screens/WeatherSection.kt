@@ -126,7 +126,7 @@ fun WeatherSection(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                if (loading) {
+                if (loading || error.isNullOrBlank()) {
                     CircularProgressIndicator(color = palette.accent)
                     Text(
                         text = "Pobieranie prognozy pogody…",
@@ -141,7 +141,7 @@ fun WeatherSection(
                         modifier = Modifier.size(36.dp)
                     )
                     Text(
-                        text = error ?: "Nie udało się załadować prognozy pogody.",
+                        text = error,
                         style = MaterialTheme.typography.bodyMedium,
                         color = palette.textPrimary
                     )

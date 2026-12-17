@@ -12,6 +12,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
@@ -20,6 +21,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import java.util.concurrent.TimeUnit
 
 data class ProvinceAlertSummary(
     val count: Int,
@@ -30,13 +32,33 @@ data class ProvinceAlertSummary(
 object RsoService {
     private const val RSO_FEED_URL = "https://komunikaty.tvp.pl/komunikatyxml/wszystkie/wszystkie/0?_format=json"
     private const val IMGW_METEO_URL = "https://danepubliczne.imgw.pl/api/data/warningsmeteo"
+    private const val IMGW_HYDRO_URL = "https://danepubliczne.imgw.pl/api/data/warningshydro"
     private const val CACHE_TTL_MS = 10 * 60 * 1000L
+
+    private val imgwHttpClient: OkHttpClient by lazy {
+        WeatherNetworkService.httpClient.newBuilder()
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .build()
+    }
 
     @Volatile
     private var cachedRsoTimestamp: Long = 0L
 
     @Volatile
     private var cachedRsoRaw: List<RawRsoNewsItem>? = null
+
+    @Volatile
+    private var cachedImgwMeteoTimestamp: Long = 0L
+
+    @Volatile
+    private var cachedImgwMeteo: List<RegionalAlert>? = null
+
+    @Volatile
+    private var cachedImgwHydroTimestamp: Long = 0L
+
+    @Volatile
+    private var cachedImgwHydro: List<RegionalAlert>? = null
 
     private data class RawRsoProvince(
         val id: String? = null,
@@ -576,67 +598,234 @@ object RsoService {
         }
     }
 
+    private fun optCleanString(obj: JSONObject, key: String): String {
+        if (obj.isNull(key)) return ""
+        val raw = obj.optString(key, "").trim()
+        return if (raw.equals("null", ignoreCase = true)) "" else raw
+    }
+
+    internal fun parseImgwMeteoJson(
+        rawBody: String?,
+        httpCode: Int = 200,
+        nowMs: Long = System.currentTimeMillis()
+    ): Pair<List<RegionalAlert>, Boolean> {
+        val trimmed = rawBody?.trim().orEmpty()
+        if (httpCode == 404) {
+            // IMGW returns 404 / "Brak danych" when no active meteorological warnings exist
+            if (trimmed.isEmpty() || trimmed.contains("brak", ignoreCase = true) || trimmed.startsWith("{")) {
+                return emptyList<RegionalAlert>() to true
+            }
+            return emptyList<RegionalAlert>() to false
+        }
+        if (httpCode !in 200..299 || trimmed.isEmpty()) {
+            return emptyList<RegionalAlert>() to false
+        }
+        if (trimmed.startsWith("{")) {
+            val obj = runCatching { JSONObject(trimmed) }.getOrNull()
+                ?: return emptyList<RegionalAlert>() to false
+            val statusFalse = obj.has("status") && !obj.optBoolean("status", true)
+            val msg = optCleanString(obj, "message").lowercase(Locale.ROOT)
+            if (statusFalse || msg.contains("brak")) {
+                return emptyList<RegionalAlert>() to true
+            }
+            val nestedArr = obj.optJSONArray("data") ?: obj.optJSONArray("warnings")
+                ?: return emptyList<RegionalAlert>() to true
+            return parseImgwMeteoArray(nestedArr, nowMs) to true
+        }
+        val arr = runCatching { JSONArray(trimmed) }.getOrNull()
+            ?: return emptyList<RegionalAlert>() to false
+        return parseImgwMeteoArray(arr, nowMs) to true
+    }
+
+    private fun parseImgwMeteoArray(arr: JSONArray, nowMs: Long): List<RegionalAlert> {
+        val meteo = mutableListOf<RegionalAlert>()
+        for (i in 0 until arr.length()) {
+            val item = arr.optJSONObject(i) ?: continue
+            val validTo = optCleanString(item, "obowiazuje_do")
+            if (validTo.isNotBlank() && !validTo.startsWith("9999-")) {
+                val toTs = parsePlDateTime(validTo)
+                if (toTs != null && toTs < nowMs) continue
+            }
+            val terytArr = item.optJSONArray("teryt") ?: continue
+            val provSet = linkedSetOf<VoivodeshipId>()
+            val powiatSet = linkedSetOf<String>()
+            for (tIdx in 0 until terytArr.length()) {
+                val tStr = terytArr.optString(tIdx).trim().filter { it.isDigit() }
+                if (tStr.length >= 2) {
+                    TERYT_TO_ID[tStr.substring(0, 2)]?.let { provSet.add(it) }
+                }
+                if (tStr.length >= 4) {
+                    powiatSet.add(tStr.substring(0, 4))
+                }
+            }
+            if (provSet.isEmpty()) continue
+            val degRaw = optCleanString(item, "stopien").toIntOrNull()
+                ?: item.optInt("stopien", 1)
+            val deg = degRaw.coerceIn(1, 3)
+            val severity = when {
+                deg >= 3 -> RegionalAlertSeverity.HIGH
+                deg == 2 -> RegionalAlertSeverity.MEDIUM
+                else -> RegionalAlertSeverity.LOW
+            }
+            val prob = optCleanString(item, "prawdopodobienstwo").takeIf { it.isNotBlank() }
+            val tresc = optCleanString(item, "tresc").takeIf { it.isNotBlank() }
+            val kom = optCleanString(item, "komentarz").takeIf { it.isNotBlank() && !it.equals("Brak.", ignoreCase = true) && !it.equals("Brak", ignoreCase = true) }
+            val title = optCleanString(item, "nazwa_zdarzenia").ifBlank { "Ostrzeżenie IMGW" }
+            val validFrom = optCleanString(item, "obowiazuje_od")
+            val office = optCleanString(item, "biuro").takeIf { it.isNotBlank() }
+            val rawId = optCleanString(item, "id").ifBlank { "${i}_${title.hashCode()}" }
+
+            meteo.add(
+                RegionalAlert(
+                    id = "imgw-m-$rawId",
+                    source = "IMGW-Meteo",
+                    category = RegionalAlertCategory.METEO,
+                    title = title,
+                    shortcut = "IMGW-PIB · Ostrzeżenie $deg. stopnia${if (prob != null) " ($prob%)" else ""}",
+                    content = listOfNotNull(tresc, kom).joinToString("\n"),
+                    severity = severity,
+                    degree = deg,
+                    provinces = provSet.toList(),
+                    validFrom = validFrom,
+                    validTo = validTo,
+                    probability = prob,
+                    office = office,
+                    terytPowiats = powiatSet.toList()
+                )
+            )
+        }
+        return meteo
+    }
+
+    internal fun parseImgwHydroJson(
+        rawBody: String?,
+        httpCode: Int = 200,
+        nowMs: Long = System.currentTimeMillis()
+    ): List<RegionalAlert> {
+        val trimmed = rawBody?.trim().orEmpty()
+        if (httpCode == 404 || httpCode !in 200..299 || trimmed.isEmpty() || trimmed.startsWith("{")) {
+            return emptyList()
+        }
+        val arr = runCatching { JSONArray(trimmed) }.getOrNull() ?: return emptyList()
+        val hydro = mutableListOf<RegionalAlert>()
+        for (i in 0 until arr.length()) {
+            val item = arr.optJSONObject(i) ?: continue
+            val validTo = optCleanString(item, "data_do")
+            if (validTo.isNotBlank() && !validTo.startsWith("9999-")) {
+                val toTs = parsePlDateTime(validTo)
+                if (toTs != null && toTs < nowMs) continue
+            }
+            val obszaryArr = item.optJSONArray("obszary") ?: continue
+            val provSet = linkedSetOf<VoivodeshipId>()
+            val areaDescs = mutableListOf<String>()
+            for (oIdx in 0 until obszaryArr.length()) {
+                val obs = obszaryArr.optJSONObject(oIdx) ?: continue
+                toVoivodeshipId(optCleanString(obs, "wojewodztwo"))?.let { provSet.add(it) }
+                val opis = optCleanString(obs, "opis")
+                if (opis.isNotBlank()) areaDescs.add(opis)
+            }
+            if (provSet.isEmpty()) continue
+
+            val degInt = optCleanString(item, "stopień").ifBlank { optCleanString(item, "stopien") }.toIntOrNull()
+            val deg = degInt?.takeIf { it in 1..3 }
+            val severity = when (deg) {
+                3 -> RegionalAlertSeverity.HIGH
+                2 -> RegionalAlertSeverity.MEDIUM
+                1 -> RegionalAlertSeverity.LOW
+                else -> RegionalAlertSeverity.INFO
+            }
+            val title = optCleanString(item, "zdarzenie").ifBlank { "Ostrzeżenie hydrologiczne IMGW" }
+            val prob = optCleanString(item, "prawdopodobienstwo").takeIf { it.isNotBlank() }
+            val przebieg = optCleanString(item, "przebieg").takeIf { it.isNotBlank() }
+            val kom = optCleanString(item, "komentarz").takeIf { it.isNotBlank() && !it.equals("Brak.", ignoreCase = true) }
+            val numer = optCleanString(item, "numer").ifBlank { "$i" }
+            val validFrom = optCleanString(item, "data_od")
+            val office = optCleanString(item, "biuro").takeIf { it.isNotBlank() }
+            val areaSummary = areaDescs.distinct().take(2).joinToString(" · ")
+
+            hydro.add(
+                RegionalAlert(
+                    id = "imgw-h-$numer-${title.hashCode()}",
+                    source = "IMGW-Hydro",
+                    category = RegionalAlertCategory.HYDRO,
+                    title = title,
+                    shortcut = areaSummary.ifBlank {
+                        "IMGW-PIB Hydro${if (deg != null) " · $deg. stopień" else ""}"
+                    },
+                    content = listOfNotNull(
+                        przebieg,
+                        kom,
+                        if (areaDescs.isNotEmpty()) "Obszar: ${areaDescs.distinct().joinToString("; ")}" else null
+                    ).joinToString("\n"),
+                    severity = severity,
+                    degree = deg,
+                    provinces = provSet.toList(),
+                    validFrom = validFrom,
+                    validTo = validTo,
+                    probability = prob,
+                    office = office,
+                    locationName = areaSummary.takeIf { it.isNotBlank() }
+                )
+            )
+        }
+        return hydro
+    }
+
     private fun fetchImgwMeteoFeedSync(): Pair<List<RegionalAlert>, Boolean> {
+        val now = System.currentTimeMillis()
+        cachedImgwMeteo?.let { cached ->
+            if (now - cachedImgwMeteoTimestamp < CACHE_TTL_MS) return cached to true
+        }
+        repeat(2) { attempt ->
+            try {
+                val req = Request.Builder()
+                    .url(IMGW_METEO_URL)
+                    .header("User-Agent", "MeteoRun-Android/2.0")
+                    .header("Accept", "application/json")
+                    .build()
+                val (code, body) = imgwHttpClient.newCall(req).execute().use { res ->
+                    res.code to res.body?.string()
+                }
+                val parsed = parseImgwMeteoJson(body, code, now)
+                if (parsed.second) {
+                    cachedImgwMeteo = parsed.first
+                    cachedImgwMeteoTimestamp = now
+                    return parsed
+                }
+            } catch (_: Exception) {
+            }
+            if (attempt == 0) {
+                runCatching { Thread.sleep(350L) }
+            }
+        }
+        cachedImgwMeteo?.let { stale ->
+            return stale to false
+        }
+        return emptyList<RegionalAlert>() to false
+    }
+
+    private fun fetchImgwHydroFeedSync(): List<RegionalAlert> {
+        val now = System.currentTimeMillis()
+        cachedImgwHydro?.let { cached ->
+            if (now - cachedImgwHydroTimestamp < CACHE_TTL_MS) return cached
+        }
         return try {
             val req = Request.Builder()
-                .url(IMGW_METEO_URL)
+                .url(IMGW_HYDRO_URL)
                 .header("User-Agent", "MeteoRun-Android/2.0")
+                .header("Accept", "application/json")
                 .build()
-            val body = WeatherNetworkService.httpClient.newCall(req).execute().use { res ->
-                if (!res.isSuccessful) return emptyList<RegionalAlert>() to false
-                res.body?.string()
-            } ?: return emptyList<RegionalAlert>() to false
-
-            val arr = JSONArray(body)
-            val meteo = mutableListOf<RegionalAlert>()
-            for (i in 0 until arr.length()) {
-                val item = arr.optJSONObject(i) ?: continue
-                val validTo = item.optString("obowiazuje_do")
-                if (!isNotExpired(validTo)) continue
-                val terytArr = item.optJSONArray("teryt") ?: continue
-                val provSet = linkedSetOf<VoivodeshipId>()
-                val powiatSet = linkedSetOf<String>()
-                for (tIdx in 0 until terytArr.length()) {
-                    val tStr = terytArr.optString(tIdx).trim().filter { it.isDigit() }
-                    if (tStr.length >= 2) {
-                        TERYT_TO_ID[tStr.substring(0, 2)]?.let { provSet.add(it) }
-                    }
-                    if (tStr.length >= 4) {
-                        powiatSet.add(tStr.substring(0, 4))
-                    }
-                }
-                if (provSet.isEmpty()) continue
-                val deg = item.opt("stopien")?.toString()?.toIntOrNull() ?: 1
-                val severity = when {
-                    deg >= 3 -> RegionalAlertSeverity.HIGH
-                    deg == 2 -> RegionalAlertSeverity.MEDIUM
-                    else -> RegionalAlertSeverity.LOW
-                }
-                val prob = item.opt("prawdopodobienstwo")?.toString()?.takeIf { it.isNotBlank() && it != "null" }
-                val tresc = item.optString("tresc").takeIf { it.isNotBlank() }
-                val kom = item.optString("komentarz").takeIf { it.isNotBlank() && it != "Brak." }
-                meteo.add(
-                    RegionalAlert(
-                        id = "imgw-m-${item.optString("id")}",
-                        source = "IMGW-Meteo",
-                        category = RegionalAlertCategory.METEO,
-                        title = item.optString("nazwa_zdarzenia", "Ostrzeżenie IMGW").trim(),
-                        shortcut = "IMGW-PIB · Ostrzeżenie $deg. stopnia${if (prob != null) " ($prob%)" else ""}",
-                        content = listOfNotNull(tresc, kom).joinToString("\n"),
-                        severity = severity,
-                        degree = deg,
-                        provinces = provSet.toList(),
-                        validFrom = item.optString("obowiazuje_od"),
-                        validTo = validTo,
-                        probability = prob,
-                        office = item.optString("biuro").takeIf { it.isNotBlank() },
-                        terytPowiats = powiatSet.toList()
-                    )
-                )
+            val (code, body) = imgwHttpClient.newCall(req).execute().use { res ->
+                res.code to res.body?.string()
             }
-            meteo to true
+            val parsed = parseImgwHydroJson(body, code, now)
+            if (code in 200..299 || code == 404) {
+                cachedImgwHydro = parsed
+                cachedImgwHydroTimestamp = now
+            }
+            parsed
         } catch (_: Exception) {
-            emptyList<RegionalAlert>() to false
+            cachedImgwHydro.orEmpty()
         }
     }
 
@@ -761,26 +950,85 @@ object RsoService {
         }
     }
 
+    fun mergeWithFallbackState(
+        prev: RegionalWarningsState,
+        fetched: RegionalWarningsState,
+        nowMs: Long = System.currentTimeMillis()
+    ): RegionalWarningsState {
+        if (fetched.rsoLoaded && fetched.imgwLoaded) return fetched
+
+        val mergedAlerts = buildList {
+            addAll(fetched.alerts.filter { isNoticeCurrent(it, nowMs) })
+            if (!fetched.imgwLoaded) {
+                val cachedImgw = prev.alerts.filter {
+                    it.source.contains("IMGW", ignoreCase = true) && isNoticeCurrent(it, nowMs)
+                }
+                for (item in cachedImgw) {
+                    if (none { it.id == item.id }) add(item)
+                }
+            }
+            if (!fetched.rsoLoaded) {
+                val cachedRso = prev.alerts.filter {
+                    !it.source.contains("IMGW", ignoreCase = true) && isNoticeCurrent(it, nowMs)
+                }
+                for (item in cachedRso) {
+                    if (none { it.id == item.id }) add(item)
+                }
+            }
+        }
+
+        val mergedNotices = buildList {
+            addAll(fetched.notices.filter { isNoticeCurrent(it, nowMs) })
+            if (!fetched.imgwLoaded) {
+                val cachedHydro = prev.notices.filter {
+                    it.source.contains("IMGW", ignoreCase = true) && isNoticeCurrent(it, nowMs)
+                }
+                for (item in cachedHydro) {
+                    if (none { it.id == item.id }) add(item)
+                }
+            }
+            if (!fetched.rsoLoaded) {
+                val cachedRsoNotices = prev.notices.filter {
+                    !it.source.contains("IMGW", ignoreCase = true) && isNoticeCurrent(it, nowMs)
+                }
+                for (item in cachedRsoNotices) {
+                    if (none { it.id == item.id }) add(item)
+                }
+            }
+        }
+
+        val keepError = if (fetched.error != null && mergedAlerts.isEmpty() && mergedNotices.isEmpty()) fetched.error else null
+        return fetched.copy(
+            alerts = mergedAlerts,
+            notices = mergedNotices,
+            error = keepError,
+            fetchedAt = fetched.fetchedAt ?: prev.fetchedAt
+        )
+    }
+
     suspend fun fetchRegionalWarnings(): RegionalWarningsState = withContext(Dispatchers.IO) {
         coroutineScope {
             val rsoDeferred = async { fetchRsoFeedSync() }
             val imgwDeferred = async { fetchImgwMeteoFeedSync() }
+            val imgwHydroDeferred = async { fetchImgwHydroFeedSync() }
             val rsoRaw = rsoDeferred.await()
             val (imgwMeteo, imgwLoaded) = imgwDeferred.await()
+            val imgwHydro = imgwHydroDeferred.await()
 
             val rsoParsed = if (rsoRaw != null) parseRsoPayload(rsoRaw) else emptyList()
             val isWarning: (RegionalAlert) -> Boolean = {
                 it.category == RegionalAlertCategory.METEO || it.category == RegionalAlertCategory.AIR
             }
             val rsoAlerts = rsoParsed.filter(isWarning)
-            val notices = rsoParsed.filter { !isWarning(it) }
-            val combined = mergeAlerts(rsoAlerts, imgwMeteo)
+            val rsoNotices = rsoParsed.filter { !isWarning(it) }
+            val combinedAlerts = mergeAlerts(rsoAlerts, imgwMeteo)
+            val combinedNotices = (imgwHydro + rsoNotices)
             val rsoLoaded = rsoRaw != null
             val isoNow = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US).format(Date())
 
             RegionalWarningsState(
-                alerts = combined,
-                notices = notices,
+                alerts = combinedAlerts,
+                notices = combinedNotices,
                 loading = false,
                 fetchedAt = isoNow,
                 rsoLoaded = rsoLoaded,

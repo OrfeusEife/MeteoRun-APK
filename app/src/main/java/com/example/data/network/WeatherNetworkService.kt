@@ -311,7 +311,7 @@ object WeatherNetworkService {
 
         var resolvedCounty = hintCounty.trim()
         var resolvedTeryt = ""
-        for (zoomLevel in listOf(10, 8, 9)) {
+        for (zoomLevel in listOf(8, 10, 9)) {
             val url = String.format(
                 Locale.US,
                 "https://nominatim.openstreetmap.org/reverse?format=json&lat=%.5f&lon=%.5f&accept-language=pl&zoom=%d&extratags=1",

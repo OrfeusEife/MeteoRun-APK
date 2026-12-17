@@ -179,7 +179,30 @@ class MeteoViewModel(application: Application) : AndroidViewModel(application) {
     private val repo = MeteoLocalRepository(db)
     private val prefsRepo = PreferencesRepository(appContext)
 
-    private val weatherState = MutableStateFlow(WeatherTransientState())
+    private val initialBootNowMs = System.currentTimeMillis()
+    private val initialCachedWeather = WeatherCacheStore.readWeather(appContext)
+    private val initialCachedRso = WeatherCacheStore.readRso(appContext)
+    private val initialWeatherTransient = WeatherTransientState(
+        weather = initialCachedWeather?.weather,
+        loadingWeather = (initialCachedWeather == null),
+        providerNotice = initialCachedWeather?.weather?.providerNotice,
+        stormTelemetry = initialCachedWeather?.stormTelemetry,
+        rsoState = if (initialCachedRso != null) {
+            RegionalWarningsState(
+                alerts = RsoService.resolveRegionalAlerts(initialCachedRso.alerts, initialBootNowMs),
+                notices = RsoService.resolveRegionalAlerts(initialCachedRso.notices, initialBootNowMs),
+                rsoLoaded = initialCachedRso.rsoLoaded,
+                imgwLoaded = initialCachedRso.imgwLoaded,
+                loading = false,
+                error = null
+            )
+        } else {
+            RegionalWarningsState(loading = true)
+        },
+        nowTick = initialBootNowMs
+    )
+
+    private val weatherState = MutableStateFlow(initialWeatherTransient)
     private val overlayState = MutableStateFlow(UiOverlayState())
 
     private var suggestionJob: Job? = null
@@ -189,9 +212,13 @@ class MeteoViewModel(application: Application) : AndroidViewModel(application) {
     private var initialCityLoaded = false
     private var initialTabApplied = false
     @Volatile
-    private var lastWeatherSyncMs = 0L
+    private var lastWeatherSyncMs = initialCachedWeather?.fetchedAtMs ?: 0L
     @Volatile
-    private var lastRsoSyncMs = 0L
+    private var lastRsoSyncMs = if (initialCachedRso != null && initialCachedRso.rsoLoaded && initialCachedRso.imgwLoaded) {
+        initialCachedRso.fetchedAtMs
+    } else 0L
+    @Volatile
+    private var lastRsoAttemptMs = initialCachedRso?.fetchedAtMs ?: 0L
     @Volatile
     private var initialSetupDone = false
 
@@ -223,7 +250,8 @@ class MeteoViewModel(application: Application) : AndroidViewModel(application) {
     ) { core, wState, ovState ->
         val liveWeather = wState.weather?.let { RunnerMath.withLiveDayNight(it, wState.nowTick) }
         val resolvedAlerts = RsoService.resolveRegionalAlerts(wState.rsoState.alerts, wState.nowTick)
-        val resolvedRso = wState.rsoState.copy(alerts = resolvedAlerts)
+        val resolvedNotices = RsoService.resolveRegionalAlerts(wState.rsoState.notices, wState.nowTick)
+        val resolvedRso = wState.rsoState.copy(alerts = resolvedAlerts, notices = resolvedNotices)
         val resolvedWState = wState.copy(weather = liveWeather, rsoState = resolvedRso)
 
         val (metrics, trend) = TrainingLoad.calculateRunalyzeAnalysis(core.runs, core.prefs.profile)
@@ -247,7 +275,13 @@ class MeteoViewModel(application: Application) : AndroidViewModel(application) {
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.Eagerly,
-        initialValue = MeteoUiState()
+        initialValue = MeteoUiState(
+            weatherState = initialWeatherTransient.copy(
+                weather = initialWeatherTransient.weather?.let {
+                    RunnerMath.withLiveDayNight(it, initialWeatherTransient.nowTick)
+                }
+            )
+        )
     )
 
     init {
@@ -268,16 +302,22 @@ class MeteoViewModel(application: Application) : AndroidViewModel(application) {
                 initialCityLoaded = true
                 val now = System.currentTimeMillis()
                 val intervalMin = prefs.bgCheckIntervalMinutes.coerceAtLeast(15)
-                val (cachedWeather, cachedRso) = withContext(Dispatchers.IO) {
-                    WeatherCacheStore.readWeather(appContext) to WeatherCacheStore.readRso(appContext)
+                val cachedWeather = initialCachedWeather ?: withContext(Dispatchers.IO) {
+                    WeatherCacheStore.readWeather(appContext)
+                }
+                val cachedRso = initialCachedRso ?: withContext(Dispatchers.IO) {
+                    WeatherCacheStore.readRso(appContext)
                 }
 
                 if (cachedRso != null) {
-                    lastRsoSyncMs = cachedRso.fetchedAtMs
+                    if (cachedRso.rsoLoaded && cachedRso.imgwLoaded) {
+                        lastRsoSyncMs = cachedRso.fetchedAtMs
+                    }
                     weatherState.update {
                         it.copy(
                             rsoState = RegionalWarningsState(
                                 alerts = RsoService.resolveRegionalAlerts(cachedRso.alerts, now),
+                                notices = RsoService.resolveRegionalAlerts(cachedRso.notices, now),
                                 rsoLoaded = cachedRso.rsoLoaded,
                                 imgwLoaded = cachedRso.imgwLoaded,
                                 loading = false,
@@ -314,8 +354,8 @@ class MeteoViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 } else {
                     when {
-                        prefs.lastCity.isNotBlank() -> fetchWeather(prefs.lastCity)
-                        prefs.lastCoords.isNotBlank() -> fetchWeather(prefs.lastCoords)
+                        prefs.lastCity.isNotBlank() -> fetchWeather(prefs.lastCity, isGpsLocation = prefs.locationIsGps)
+                        prefs.lastCoords.isNotBlank() -> fetchWeather(prefs.lastCoords, isGpsLocation = prefs.locationIsGps)
                         else -> refreshLocation(interactive = false)
                     }
                 }
@@ -337,7 +377,12 @@ class MeteoViewModel(application: Application) : AndroidViewModel(application) {
                 if (lastWeatherSyncMs > 0L && now - lastWeatherSyncMs >= intervalMs && !weatherState.value.loadingWeather) {
                     refreshActiveWeatherLocation(curPrefs)
                 }
-                if ((lastRsoSyncMs == 0L || now - lastRsoSyncMs >= intervalMs) && !weatherState.value.rsoState.loading) {
+                val rsoDue = if (lastRsoSyncMs > 0L) {
+                    now - lastRsoSyncMs >= intervalMs
+                } else {
+                    now - lastRsoAttemptMs >= 5 * 60_000L
+                }
+                if (rsoDue && !weatherState.value.rsoState.loading) {
                     refreshRsoWarnings()
                 }
             }
@@ -357,26 +402,32 @@ class MeteoViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             if (diskWeather != null &&
-                diskWeather.fetchedAtMs > lastWeatherSyncMs &&
-                WeatherCacheStore.matchesTarget(diskWeather, curPrefs.weatherProvider, curPrefs.lastCity, curPrefs.lastCoords)
+                WeatherCacheStore.matchesTarget(diskWeather, curPrefs.weatherProvider, curPrefs.lastCity, curPrefs.lastCoords) &&
+                (weatherState.value.weather == null || diskWeather.fetchedAtMs > lastWeatherSyncMs)
             ) {
                 lastWeatherSyncMs = diskWeather.fetchedAtMs
                 weatherState.update {
                     it.copy(
                         weather = diskWeather.weather,
                         stormTelemetry = diskWeather.stormTelemetry ?: it.stormTelemetry,
+                        loadingWeather = false,
                         weatherError = null,
                         providerNotice = diskWeather.weather.providerNotice
                     )
                 }
             }
 
-            if (diskRso != null && diskRso.fetchedAtMs > lastRsoSyncMs) {
-                lastRsoSyncMs = diskRso.fetchedAtMs
+            if (diskRso != null &&
+                (diskRso.fetchedAtMs > lastRsoSyncMs || weatherState.value.rsoState.alerts.isEmpty())
+            ) {
+                if (diskRso.rsoLoaded && diskRso.imgwLoaded) {
+                    lastRsoSyncMs = diskRso.fetchedAtMs
+                }
                 weatherState.update {
                     it.copy(
                         rsoState = RegionalWarningsState(
                             alerts = RsoService.resolveRegionalAlerts(diskRso.alerts, now),
+                            notices = RsoService.resolveRegionalAlerts(diskRso.notices, now),
                             rsoLoaded = diskRso.rsoLoaded,
                             imgwLoaded = diskRso.imgwLoaded,
                             loading = false,
@@ -391,8 +442,9 @@ class MeteoViewModel(application: Application) : AndroidViewModel(application) {
             ) {
                 refreshActiveWeatherLocation(curPrefs)
             }
-            if (!weatherState.value.rsoState.loading &&
-                (lastRsoSyncMs == 0L || now - lastRsoSyncMs >= intervalMs)
+            val curRso = weatherState.value.rsoState
+            if (!curRso.loading &&
+                (!curRso.rsoLoaded || !curRso.imgwLoaded || lastRsoSyncMs == 0L || now - lastRsoSyncMs >= intervalMs)
             ) {
                 refreshRsoWarnings()
             }
@@ -588,7 +640,11 @@ class MeteoViewModel(application: Application) : AndroidViewModel(application) {
         weatherState.update { it.copy(showSuggestions = false) }
     }
 
-    fun fetchWeather(query: String, preferredDisplayName: String? = null) {
+    fun fetchWeather(
+        query: String,
+        preferredDisplayName: String? = null,
+        isGpsLocation: Boolean? = null
+    ) {
         viewModelScope.launch {
             weatherState.update { it.copy(loadingWeather = true, weatherError = null, showSuggestions = false) }
             try {
@@ -607,9 +663,9 @@ class MeteoViewModel(application: Application) : AndroidViewModel(application) {
                     data.location.name.ifBlank { query }
                 }
                 if (wLat != null && wLon != null) {
-                    prefsRepo.saveLastLocationSnapshot(data.location.name, wLat, wLon)
+                    prefsRepo.saveLastLocationSnapshot(data.location.name, wLat, wLon, isGps = isGpsLocation)
                 } else {
-                    prefsRepo.saveLastCity(data.location.name)
+                    prefsRepo.saveLastCity(data.location.name, isGps = isGpsLocation)
                 }
                 val syncNow = System.currentTimeMillis()
                 lastWeatherSyncMs = syncNow
@@ -637,7 +693,7 @@ class MeteoViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 overlayState.update { it.copy(searchOpen = false) }
                 syncOngoingSystemNotification(weather = data)
-                syncWidgetSnapshot(weather = data)
+                syncWidgetSnapshotSuspend(weather = data, isGpsLocation = isGpsLocation)
                 evaluateAlertNotifications(data, weatherState.value.rsoState.alerts)
 
                 val lat = data.location.lat
@@ -664,7 +720,7 @@ class MeteoViewModel(application: Application) : AndroidViewModel(application) {
                 showSuggestions = false
             )
         }
-        fetchWeather("${item.lat},${item.lon}", preferredDisplayName = item.name)
+        fetchWeather("${item.lat},${item.lon}", preferredDisplayName = item.name, isGpsLocation = false)
     }
 
     fun hasLocationPermission(): Boolean {
@@ -709,7 +765,7 @@ class MeteoViewModel(application: Application) : AndroidViewModel(application) {
                                 cityQuerySyncToken = it.cityQuerySyncToken + 1L
                             )
                         }
-                        fetchWeather("${loc.latitude},${loc.longitude}")
+                        fetchWeather("${loc.latitude},${loc.longitude}", isGpsLocation = true)
                         if (interactive) showToast("Pobrano prognozę dla Twojej lokalizacji GPS.")
                     } else {
                         fallbackToIpOrDefault(interactive, "GPS niedostępny — użyto lokalizacji z sieci.")
@@ -745,9 +801,9 @@ class MeteoViewModel(application: Application) : AndroidViewModel(application) {
                     data.location.name.ifBlank { "auto:ip" }
                 }
                 if (wLat != null && wLon != null) {
-                    prefsRepo.saveLastLocationSnapshot(data.location.name, wLat, wLon)
+                    prefsRepo.saveLastLocationSnapshot(data.location.name, wLat, wLon, isGps = true)
                 } else {
-                    prefsRepo.saveLastCity(data.location.name)
+                    prefsRepo.saveLastCity(data.location.name, isGps = true)
                 }
                 val syncNow = System.currentTimeMillis()
                 lastWeatherSyncMs = syncNow
@@ -776,8 +832,8 @@ class MeteoViewModel(application: Application) : AndroidViewModel(application) {
                     showToast(data.providerNotice)
                 }
                 syncOngoingSystemNotification(weather = data)
+                syncWidgetSnapshotSuspend(data, isGpsLocation = true)
                 evaluateAlertNotifications(data, weatherState.value.rsoState.alerts)
-                syncWidgetSnapshot(data)
                 val storm = StormService.fetchConvectiveStormTelemetry(data.location.lat, data.location.lon)
                 withContext(Dispatchers.IO) {
                     WeatherCacheStore.updateWeatherStormTelemetry(appContext, storm)
@@ -790,27 +846,40 @@ class MeteoViewModel(application: Application) : AndroidViewModel(application) {
             } catch (_: Exception) {
                 weatherState.update { it.copy(locating = false) }
                 val fallback = uiState.value.prefs.lastCity.ifBlank { "Warszawa" }
-                fetchWeather(fallback)
+                fetchWeather(fallback, isGpsLocation = uiState.value.prefs.locationIsGps)
             }
         }
     }
 
     fun refreshRsoWarnings() {
         viewModelScope.launch {
+            lastRsoAttemptMs = System.currentTimeMillis()
+            val prev = weatherState.value.rsoState
             weatherState.update { it.copy(rsoState = it.rsoState.copy(loading = true, error = null)) }
-            val next = RsoService.fetchRegionalWarnings()
-            if (next.error == null) {
-                val rsoNow = System.currentTimeMillis()
-                lastRsoSyncMs = rsoNow
+            val fetched = RsoService.fetchRegionalWarnings()
+            val rsoNow = System.currentTimeMillis()
+            val resolvedNext = RsoService.mergeWithFallbackState(prev, fetched, rsoNow)
+
+            if (resolvedNext.rsoLoaded || resolvedNext.imgwLoaded) {
+                if (fetched.rsoLoaded && fetched.imgwLoaded) {
+                    lastRsoSyncMs = rsoNow
+                }
                 withContext(Dispatchers.IO) {
-                    WeatherCacheStore.saveRso(appContext, next.alerts, rsoNow, next.rsoLoaded, next.imgwLoaded)
+                    WeatherCacheStore.saveRso(
+                        context = appContext,
+                        alerts = resolvedNext.alerts,
+                        notices = resolvedNext.notices,
+                        fetchedAtMs = rsoNow,
+                        rsoLoaded = resolvedNext.rsoLoaded,
+                        imgwLoaded = resolvedNext.imgwLoaded
+                    )
                 }
             }
-            weatherState.update { it.copy(rsoState = next) }
+            weatherState.update { it.copy(rsoState = resolvedNext) }
             weatherState.value.weather?.let { w ->
-                evaluateAlertNotifications(w, next.alerts)
+                evaluateAlertNotifications(w, resolvedNext.alerts)
                 syncOngoingSystemNotification(weather = w)
-                syncWidgetSnapshot(w)
+                syncWidgetSnapshotSuspend(w, isGpsLocation = null)
             }
         }
     }
@@ -1085,59 +1154,77 @@ class MeteoViewModel(application: Application) : AndroidViewModel(application) {
 
     fun syncWidgetSnapshot(weather: WeatherApiResponse) {
         viewModelScope.launch {
-            val cur = weather.current
-            val today = weather.forecastDays.firstOrNull()
-            val allHours = weather.forecastDays.flatMap { it.hour }
-            val bestWin = if (allHours.size >= 2) {
-                RunnerMath.findBestRunningWindow(
-                    hours = allHours,
-                    days = weather.forecastDays,
-                    aqi = cur.airQuality?.pm25?.toInt() ?: 1,
-                    fallbackChance = today?.day?.dailyChanceOfRain ?: 0,
-                    fallbackTotalMm = today?.day?.totalprecipMm ?: 0.0
-                ).text
-            } else "17:00 – 19:00 (optymalne warunki)"
-
-            val runs = uiState.value.runs
-            val nowCal = java.util.Calendar.getInstance()
-            val weekYear = nowCal.get(java.util.Calendar.WEEK_OF_YEAR)
-            val thisYear = nowCal.get(java.util.Calendar.YEAR)
-            val thisWeekRuns = runs.filter { r ->
-                val d = RunnerMath.parseRunDate(r.date) ?: return@filter false
-                val c = java.util.Calendar.getInstance().apply { time = d }
-                c.get(java.util.Calendar.WEEK_OF_YEAR) == weekYear && c.get(java.util.Calendar.YEAR) == thisYear
-            }
-            val weekKm = thisWeekRuns.sumOf { it.km }
-            val weekRuns = thisWeekRuns.size
-
-            val rsoAlerts = weatherState.value.rsoState.alerts
-            val alertStatus = WidgetAlertHelper.resolve(
-                weather,
-                rsoAlerts,
-                System.currentTimeMillis(),
-                sourcesComplete = weatherState.value.rsoState.let { it.rsoLoaded && it.imgwLoaded }
-            )
-
-            prefsRepo.saveWeatherWidgetSnapshot(
-                tempC = cur.tempC,
-                feelsLikeC = cur.feelslikeC,
-                condCode = cur.condition.code,
-                condText = cur.condition.text,
-                isDay = cur.isDay == 1,
-                windKph = cur.windKph,
-                precipMm = cur.precipMm,
-                precipChance = today?.day?.dailyChanceOfRain ?: 0,
-                humidity = cur.humidity,
-                pressureMb = cur.pressureMb,
-                rsoLevel = alertStatus.level,
-                rsoUpcoming = alertStatus.isUpcoming,
-                rsoTitle = alertStatus.title,
-                bestRunWindow = bestWin,
-                weeklyKm = weekKm,
-                weeklyRunsCount = weekRuns
-            )
-            MeteoWidgetUpdater.updateAllWidgets(appContext)
+            syncWidgetSnapshotSuspend(weather = weather, isGpsLocation = null)
         }
+    }
+
+    private suspend fun syncWidgetSnapshotSuspend(
+        weather: WeatherApiResponse,
+        isGpsLocation: Boolean?
+    ) {
+        val cur = weather.current
+        val today = weather.forecastDays.firstOrNull()
+        val allHours = weather.forecastDays.flatMap { it.hour }
+        val bestWin = if (allHours.size >= 2) {
+            RunnerMath.findBestRunningWindow(
+                hours = allHours,
+                days = weather.forecastDays,
+                aqi = cur.airQuality?.pm25?.toInt() ?: 1,
+                fallbackChance = today?.day?.dailyChanceOfRain ?: 0,
+                fallbackTotalMm = today?.day?.totalprecipMm ?: 0.0
+            ).text
+        } else "17:00 – 19:00 (optymalne warunki)"
+
+        val runs = uiState.value.runs
+        val nowCal = java.util.Calendar.getInstance()
+        val weekYear = nowCal.get(java.util.Calendar.WEEK_OF_YEAR)
+        val thisYear = nowCal.get(java.util.Calendar.YEAR)
+        val thisWeekRuns = runs.filter { r ->
+            val d = RunnerMath.parseRunDate(r.date) ?: return@filter false
+            val c = java.util.Calendar.getInstance().apply { time = d }
+            c.get(java.util.Calendar.WEEK_OF_YEAR) == weekYear && c.get(java.util.Calendar.YEAR) == thisYear
+        }
+        val weekKm = thisWeekRuns.sumOf { it.km }
+        val weekRuns = thisWeekRuns.size
+
+        val rsoAlerts = weatherState.value.rsoState.alerts
+        val alertStatus = WidgetAlertHelper.resolve(
+            weather,
+            rsoAlerts,
+            System.currentTimeMillis(),
+            sourcesComplete = weatherState.value.rsoState.let { it.rsoLoaded && it.imgwLoaded }
+        )
+
+        val wLat = weather.location.lat
+        val wLon = weather.location.lon
+        val coords = if (wLat != null && wLon != null) {
+            String.format(Locale.US, "%.4f,%.4f", wLat, wLon)
+        } else {
+            null
+        }
+
+        prefsRepo.saveWeatherWidgetSnapshot(
+            city = weather.location.name.takeIf { it.isNotBlank() },
+            coords = coords,
+            locationIsGps = isGpsLocation,
+            tempC = cur.tempC,
+            feelsLikeC = cur.feelslikeC,
+            condCode = cur.condition.code,
+            condText = cur.condition.text,
+            isDay = cur.isDay == 1,
+            windKph = cur.windKph,
+            precipMm = cur.precipMm,
+            precipChance = today?.day?.dailyChanceOfRain ?: 0,
+            humidity = cur.humidity,
+            pressureMb = cur.pressureMb,
+            rsoLevel = alertStatus.level,
+            rsoUpcoming = alertStatus.isUpcoming,
+            rsoTitle = alertStatus.title,
+            bestRunWindow = bestWin,
+            weeklyKm = weekKm,
+            weeklyRunsCount = weekRuns
+        )
+        MeteoWidgetUpdater.updateAllWidgets(appContext)
     }
 
     fun toggleBgAnim() {
@@ -1366,7 +1453,7 @@ class MeteoViewModel(application: Application) : AndroidViewModel(application) {
                         cityQuerySyncToken = it.cityQuerySyncToken + 1L
                     )
                 }
-                fetchWeather(city)
+                fetchWeather(city, isGpsLocation = false)
             }
             showToast("Konfiguracja zapisana! Powodzenia na trasie.")
         }
@@ -1726,8 +1813,8 @@ class MeteoViewModel(application: Application) : AndroidViewModel(application) {
                 pref.bgAnim?.let { prefsRepo.saveBgAnim(it != "0" && it.lowercase() != "false") }
                 pref.orderConfig?.let { prefsRepo.saveOrderConfig(LayoutOrder.normalizeOrderConfig(it)) }
                 pref.lastCity?.takeIf { it.isNotBlank() }?.let { city ->
-                    prefsRepo.saveLastCity(city)
-                    fetchWeather(city)
+                    prefsRepo.saveLastCity(city, isGps = false)
+                    fetchWeather(city, isGpsLocation = false)
                 }
             }
             showToast("Import zakończony pomyślnie!")
