@@ -278,6 +278,8 @@ class MeteoViewModel(application: Application) : AndroidViewModel(application) {
                         it.copy(
                             rsoState = RegionalWarningsState(
                                 alerts = RsoService.resolveRegionalAlerts(cachedRso.alerts, now),
+                                rsoLoaded = cachedRso.rsoLoaded,
+                                imgwLoaded = cachedRso.imgwLoaded,
                                 loading = false,
                                 error = null
                             )
@@ -289,7 +291,7 @@ class MeteoViewModel(application: Application) : AndroidViewModel(application) {
                     WeatherCacheStore.matchesTarget(cachedWeather, prefs.weatherProvider, prefs.lastCity, prefs.lastCoords)
                 val weatherFresh = weatherMatches &&
                     WeatherCacheStore.isFresh(cachedWeather.fetchedAtMs, intervalMin, now)
-                val rsoFresh = cachedRso != null &&
+                val rsoFresh = cachedRso != null && cachedRso.rsoLoaded && cachedRso.imgwLoaded &&
                     WeatherCacheStore.isFresh(cachedRso.fetchedAtMs, intervalMin, now)
 
                 if (weatherMatches) {
@@ -375,6 +377,8 @@ class MeteoViewModel(application: Application) : AndroidViewModel(application) {
                     it.copy(
                         rsoState = RegionalWarningsState(
                             alerts = RsoService.resolveRegionalAlerts(diskRso.alerts, now),
+                            rsoLoaded = diskRso.rsoLoaded,
+                            imgwLoaded = diskRso.imgwLoaded,
                             loading = false,
                             error = null
                         )
@@ -799,7 +803,7 @@ class MeteoViewModel(application: Application) : AndroidViewModel(application) {
                 val rsoNow = System.currentTimeMillis()
                 lastRsoSyncMs = rsoNow
                 withContext(Dispatchers.IO) {
-                    WeatherCacheStore.saveRso(appContext, next.alerts, rsoNow)
+                    WeatherCacheStore.saveRso(appContext, next.alerts, rsoNow, next.rsoLoaded, next.imgwLoaded)
                 }
             }
             weatherState.update { it.copy(rsoState = next) }
@@ -1107,7 +1111,12 @@ class MeteoViewModel(application: Application) : AndroidViewModel(application) {
             val weekRuns = thisWeekRuns.size
 
             val rsoAlerts = weatherState.value.rsoState.alerts
-            val alertStatus = WidgetAlertHelper.resolve(weather, rsoAlerts, System.currentTimeMillis())
+            val alertStatus = WidgetAlertHelper.resolve(
+                weather,
+                rsoAlerts,
+                System.currentTimeMillis(),
+                sourcesComplete = weatherState.value.rsoState.let { it.rsoLoaded && it.imgwLoaded }
+            )
 
             prefsRepo.saveWeatherWidgetSnapshot(
                 tempC = cur.tempC,

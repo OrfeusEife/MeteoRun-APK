@@ -274,7 +274,9 @@ class MeteoBackgroundWorker(
                 WeatherCacheStore.saveRso(
                     context = applicationContext,
                     alerts = rso.alerts,
-                    fetchedAtMs = nowSyncMs
+                    fetchedAtMs = nowSyncMs,
+                    rsoLoaded = rso.rsoLoaded,
+                    imgwLoaded = rso.imgwLoaded
                 )
             }
 
@@ -293,7 +295,12 @@ class MeteoBackgroundWorker(
                 } else "17:00 – 19:00"
 
                 val rsoAlerts = rso?.alerts.orEmpty()
-                val alertStatus = WidgetAlertHelper.resolve(weather, rsoAlerts, System.currentTimeMillis())
+                val alertStatus = WidgetAlertHelper.resolve(
+                    weather,
+                    rsoAlerts,
+                    System.currentTimeMillis(),
+                    sourcesComplete = rso?.rsoLoaded == true && rso.imgwLoaded
+                )
 
                 prefsRepo.saveWeatherWidgetSnapshot(
                     tempC = cur.tempC,

@@ -103,7 +103,8 @@ fun WeatherSection(
     onMoveTelemetryWidget: (Int, Int) -> Unit,
     onRetryWeather: () -> Unit,
     modifier: Modifier = Modifier,
-    rsoAlerts: List<RegionalAlert> = emptyList()
+    rsoAlerts: List<RegionalAlert> = emptyList(),
+    rsoComplete: Boolean = false
 ) {
     val palette = LocalMeteoTheme.current
 
@@ -179,7 +180,7 @@ fun WeatherSection(
                 onMoveDown = { onMoveMainWidget(idx, 1) }
             ) {
                 when (widgetId) {
-                    WeatherMainWidgetId.HERO -> WeatherHeroCard(weather, iconMode, rsoAlerts)
+                    WeatherMainWidgetId.HERO -> WeatherHeroCard(weather, iconMode, rsoAlerts, rsoComplete)
                     WeatherMainWidgetId.HOURLY -> WeatherHourlyCard(upcomingHours.take(14), iconMode)
                     WeatherMainWidgetId.DAILY -> WeatherDailyCard(
                         days = weather.forecastDays,
@@ -203,7 +204,8 @@ fun WeatherSection(
 private fun WeatherHeroCard(
     weather: WeatherApiResponse,
     iconMode: IconSetMode,
-    rsoAlerts: List<RegionalAlert> = emptyList()
+    rsoAlerts: List<RegionalAlert> = emptyList(),
+    rsoComplete: Boolean = false
 ) {
     val palette = LocalMeteoTheme.current
     val cur = weather.current
@@ -274,8 +276,8 @@ private fun WeatherHeroCard(
         Spacer(Modifier.height(14.dp))
 
         // Warning Status Bar (spójny z mapą RSO i widżetem na pulpicie — uwzględnia aktywne i nadchodzące alerty)
-        val alertStatus = remember(weather, rsoAlerts) {
-            WidgetAlertHelper.resolve(weather, rsoAlerts, System.currentTimeMillis())
+        val alertStatus = remember(weather, rsoAlerts, rsoComplete) {
+            WidgetAlertHelper.resolve(weather, rsoAlerts, System.currentTimeMillis(), rsoComplete)
         }
         val dotColor = WidgetAlertHelper.dotColorForLevel(alertStatus.level)
         val badgeTone = when (alertStatus.level) {

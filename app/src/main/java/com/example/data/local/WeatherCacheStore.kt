@@ -17,7 +17,9 @@ data class CachedWeatherRecord(
 
 data class CachedRsoRecord(
     val alerts: List<RegionalAlert> = emptyList(),
-    val fetchedAtMs: Long = 0L
+    val fetchedAtMs: Long = 0L,
+    val rsoLoaded: Boolean = false,
+    val imgwLoaded: Boolean = false
 )
 
 object WeatherCacheStore {
@@ -141,13 +143,17 @@ object WeatherCacheStore {
     fun saveRso(
         context: Context,
         alerts: List<RegionalAlert>,
-        fetchedAtMs: Long = System.currentTimeMillis()
+        fetchedAtMs: Long = System.currentTimeMillis(),
+        rsoLoaded: Boolean = false,
+        imgwLoaded: Boolean = false
     ) {
         synchronized(ioLock) {
             runCatching {
                 val record = CachedRsoRecord(
                     alerts = alerts,
-                    fetchedAtMs = fetchedAtMs
+                    fetchedAtMs = fetchedAtMs,
+                    rsoLoaded = rsoLoaded,
+                    imgwLoaded = imgwLoaded
                 )
                 val dir = context.applicationContext.filesDir
                 val target = File(dir, RSO_CACHE_FILE)

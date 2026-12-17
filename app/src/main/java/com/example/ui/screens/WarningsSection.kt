@@ -220,6 +220,10 @@ fun WarningsSection(
                         nowTick = nowTick,
                         loading = rsoState.loading,
                         error = rsoState.error,
+                        missingSources = listOfNotNull(
+                            "RSO".takeIf { !rsoState.rsoLoaded },
+                            "IMGW".takeIf { !rsoState.imgwLoaded }
+                        ),
                         focusedAlertKey = focusedAlertKey,
                         focusedAlertTitle = focusedAlertTitle,
                         focusedAlertToken = focusedAlertToken
@@ -259,6 +263,7 @@ private fun MeteoAlertsCard(
     nowTick: Long,
     loading: Boolean,
     error: String?,
+    missingSources: List<String>,
     focusedAlertKey: String? = null,
     focusedAlertTitle: String? = null,
     focusedAlertToken: Long = 0L
@@ -300,8 +305,18 @@ private fun MeteoAlertsCard(
         Spacer(Modifier.height(10.dp))
 
         if (isPoland) {
-            if (regionalAlerts.isEmpty()) {
+            val incomplete = !loading && missingSources.isNotEmpty()
+            if (incomplete) {
                 Text(
+                    text = "Nie udało się pobrać: ${missingSources.joinToString(", ")}. Informacje mogą być niepełne.",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Bold,
+                    color = palette.textPrimary
+                )
+                Spacer(Modifier.height(8.dp))
+            }
+            if (regionalAlerts.isEmpty()) {
+                if (!incomplete) Text(
                     text = error ?: if (loading) "Sprawdzanie ostrzeżeń dla regionu…" else if (countyName.isNotBlank()) "Brak aktywnych ostrzeżeń meteorologicznych dla powiatu: $countyName." else "Brak aktywnych ostrzeżeń meteorologicznych dla Twojego powiatu.",
                     style = MaterialTheme.typography.bodySmall,
                     color = palette.textSecondary

@@ -1,6 +1,7 @@
 package com.example.data.local
 
 import android.content.Context
+import androidx.datastore.core.DataMigration
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -23,9 +24,34 @@ import com.example.model.TextScaleId
 import com.example.model.ThemeId
 import com.squareup.moshi.Types
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 
 private val Context.meteoDataStore: DataStore<Preferences> by preferencesDataStore(name = "meteorun_prefs")
+
+private val SECRET_WEATHER_API_KEY = stringPreferencesKey("meteoWeatherApiKey")
+
+// Osobny plik wykluczony z kopii zapasowej (backup_rules.xml, data_extraction_rules.xml).
+private val Context.secretsDataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "meteorun_secrets",
+    produceMigrations = { context -> listOf(apiKeyMigration(context)) }
+)
+
+/** Przenosi klucz zapisany przez starsze wersje do osobnego magazynu. */
+private fun apiKeyMigration(context: Context) = object : DataMigration<Preferences> {
+    override suspend fun shouldMigrate(currentData: Preferences): Boolean =
+        context.meteoDataStore.data.first().contains(SECRET_WEATHER_API_KEY)
+
+    override suspend fun migrate(currentData: Preferences): Preferences {
+        val old = context.meteoDataStore.data.first()[SECRET_WEATHER_API_KEY]
+        if (old == null || currentData.contains(SECRET_WEATHER_API_KEY)) return currentData
+        return currentData.toMutablePreferences().apply { this[SECRET_WEATHER_API_KEY] = old }.toPreferences()
+    }
+
+    override suspend fun cleanUp() {
+        context.meteoDataStore.edit { it.remove(SECRET_WEATHER_API_KEY) }
+    }
+}
 
 data class UserPreferencesState(
     val profile: RunnerProfile = RunnerProfile(),
@@ -65,9 +91,9 @@ data class UserPreferencesState(
     val lastWeatherPrecipChance: Int = 0,
     val lastWeatherHumidity: Int = 50,
     val lastWeatherPressureMb: Double = 1013.0,
-    val lastWeatherRsoLevel: Int = 0,
+    val lastWeatherRsoLevel: Int = -1,
     val lastWeatherRsoUpcoming: Boolean = false,
-    val lastWeatherRsoTitle: String = "Brak aktywnych ostrzeżeń",
+    val lastWeatherRsoTitle: String = "Ostrzeżenia jeszcze niesprawdzone",
     val lastBestRunWindow: String = "17:00 – 19:00 (optymalne warunki)",
     val lastWeeklyKm: Double = 0.0,
     val lastWeeklyRunsCount: Int = 0,
@@ -101,7 +127,6 @@ class PreferencesRepository(private val context: Context) {
         val STATUS_BAR_TEMP_ENABLED = booleanPreferencesKey("meteoStatusBarTempEnabled")
         val LAST_PUSH_SIGNATURE = stringPreferencesKey("meteoLastPushSignature")
         val LAST_PUSH_TS = longPreferencesKey("meteoLastPushTs")
-        val WEATHER_API_KEY = stringPreferencesKey("meteoWeatherApiKey")
         val WEATHER_PROVIDER = stringPreferencesKey("meteoWeatherProvider")
         val WIDGET_OPACITY = intPreferencesKey("meteoWidgetOpacity")
         val LAST_WEATHER_TEMP = stringPreferencesKey("meteoLastWeatherTemp")
@@ -129,7 +154,7 @@ class PreferencesRepository(private val context: Context) {
     private val baseKmType = Types.newParameterizedType(Map::class.java, String::class.java, Double::class.javaObjectType)
     private val baseKmAdapter = moshi.adapter<Map<String, Double>>(baseKmType)
 
-    val preferencesFlow: Flow<UserPreferencesState> = context.meteoDataStore.data.map { prefs ->
+    val preferencesFlow: Flow<UserPreferencesState> = context.meteoDataStore.data.combine(context.secretsDataStore.data) { prefs, secrets ->
         val profile = prefs[Keys.PROFILE]?.let { runCatching { profileAdapter.fromJson(it) }.getOrNull() } ?: RunnerProfile()
         val records = prefs[Keys.RECORDS]?.let { runCatching { recordsAdapter.fromJson(it) }.getOrNull() } ?: RunnerRecords()
         val rawBaseMap = prefs[Keys.BASE_KM]?.let { runCatching { baseKmAdapter.fromJson(it) }.getOrNull() }.orEmpty()
@@ -162,7 +187,7 @@ class PreferencesRepository(private val context: Context) {
             statusBarTempEnabled = prefs[Keys.STATUS_BAR_TEMP_ENABLED] ?: false,
             lastPushSignature = prefs[Keys.LAST_PUSH_SIGNATURE].orEmpty(),
             lastPushTimestampMs = prefs[Keys.LAST_PUSH_TS] ?: 0L,
-            weatherApiKey = prefs[Keys.WEATHER_API_KEY].orEmpty(),
+            weatherApiKey = secrets[SECRET_WEATHER_API_KEY].orEmpty(),
             weatherProvider = prefs[Keys.WEATHER_PROVIDER]
                 ?.takeUnless { it.equals("visual_crossing", ignoreCase = true) }
                 ?: "open_meteo",
@@ -177,9 +202,9 @@ class PreferencesRepository(private val context: Context) {
             lastWeatherPrecipChance = prefs[Keys.LAST_WEATHER_RAIN_CHANCE] ?: 0,
             lastWeatherHumidity = prefs[Keys.LAST_WEATHER_HUMIDITY] ?: 50,
             lastWeatherPressureMb = prefs[Keys.LAST_WEATHER_PRESSURE]?.toDoubleOrNull() ?: 1013.0,
-            lastWeatherRsoLevel = prefs[Keys.LAST_WEATHER_RSO_LEVEL] ?: 0,
+            lastWeatherRsoLevel = prefs[Keys.LAST_WEATHER_RSO_LEVEL] ?: -1,
             lastWeatherRsoUpcoming = prefs[Keys.LAST_WEATHER_RSO_UPCOMING] ?: false,
-            lastWeatherRsoTitle = prefs[Keys.LAST_WEATHER_RSO_TITLE] ?: "Brak aktywnych ostrzeżeń",
+            lastWeatherRsoTitle = prefs[Keys.LAST_WEATHER_RSO_TITLE] ?: "Ostrzeżenia jeszcze niesprawdzone",
             lastBestRunWindow = prefs[Keys.LAST_RUN_WINDOW] ?: "17:00 – 19:00 (optymalne warunki)",
             lastWeeklyKm = prefs[Keys.LAST_WEEKLY_KM]?.toDoubleOrNull() ?: 0.0,
             lastWeeklyRunsCount = prefs[Keys.LAST_WEEKLY_RUNS] ?: 0,
@@ -287,7 +312,7 @@ class PreferencesRepository(private val context: Context) {
     }
 
     suspend fun saveWeatherApiKey(key: String) {
-        context.meteoDataStore.edit { it[Keys.WEATHER_API_KEY] = key.trim() }
+        context.secretsDataStore.edit { it[SECRET_WEATHER_API_KEY] = key.trim() }
     }
 
     suspend fun saveWeatherProvider(provider: String) {

@@ -191,12 +191,14 @@ fun PolandRsoMapWidget(
         }
     }
 
+    val sourcesComplete = rsoState.rsoLoaded && rsoState.imgwLoaded
+
     fun colorForSeverity(sev: RegionalAlertSeverity?): Color = when (sev) {
         RegionalAlertSeverity.HIGH -> Color(0xFFEF4444)
         RegionalAlertSeverity.MEDIUM -> Color(0xFFF97316)
         RegionalAlertSeverity.LOW -> Color(0xFFFACC15)
         RegionalAlertSeverity.INFO -> Color(0xFF38BDF8)
-        null -> palette.statusGood.copy(alpha = 0.35f)
+        null -> (if (sourcesComplete) palette.statusGood else palette.textMuted).copy(alpha = 0.35f)
     }
 
     MeteoCard(modifier = modifier.fillMaxWidth()) {
@@ -334,10 +336,13 @@ fun PolandRsoMapWidget(
                 fontWeight = FontWeight.Bold,
                 color = palette.textPrimary
             )
-            val desc = if (activeSummary != null && activeSummary.count > 0) {
+            val found = if (activeSummary != null && activeSummary.count > 0) {
                 "Aktywne/nadchodzące alerty (${activeSummary.count}): " + activeSummary.alerts.joinToString(", ") { it.title }
-            } else {
-                "Brak aktywnych ostrzeżeń meteorologicznych w Twojej lokalizacji."
+            } else null
+            val desc = when {
+                rsoState.loading && found == null -> "Sprawdzanie ostrzeżeń…"
+                !sourcesComplete -> listOfNotNull(found, "Nie udało się pobrać wszystkich źródeł.").joinToString(" ")
+                else -> found ?: "Brak aktywnych ostrzeżeń meteorologicznych w Twojej lokalizacji."
             }
             Text(text = desc, style = MaterialTheme.typography.labelSmall, color = palette.textSecondary)
         }

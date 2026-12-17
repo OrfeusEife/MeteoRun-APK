@@ -464,6 +464,7 @@ fun MeteoRunApp(
                                             editLayoutMode = overlay.editLayoutMode,
                                             orderConfig = prefs.orderConfig,
                                             rsoAlerts = state.weatherState.rsoState.alerts,
+                                            rsoComplete = state.weatherState.rsoState.rsoLoaded && state.weatherState.rsoState.imgwLoaded,
                                             onMoveMainWidget = { idx, dir ->
                                                 viewModel.updateOrderConfig { cfg ->
                                                     val parsed = cfg.weatherMainWidgets

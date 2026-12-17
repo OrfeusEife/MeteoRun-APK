@@ -75,6 +75,7 @@ object WidgetAlertHelper {
         2 -> Color(0xFFF97316) // 2° Ostrzeżenie (pomarańczowy)
         1 -> Color(0xFFFACC15) // 1° Ostrzeżenie (żółty)
         4 -> Color(0xFF38BDF8) // Info / Komunikat RSO (niebieski)
+        -1 -> Color(0xFF94A3B8) // Brak danych (szary)
         else -> Color(0xFF22C55E) // Spokojnie (zielony)
     }
 
@@ -83,13 +84,15 @@ object WidgetAlertHelper {
         2 -> if (isUpcoming) "Wkrótce 2°" else "2° Ostrz."
         1 -> if (isUpcoming) "Wkrótce 1°" else "1° Ostrz."
         4 -> if (isUpcoming) "Wkrótce Alert" else "Alert"
+        -1 -> "Brak danych"
         else -> "Brak alertów"
     }
 
     fun resolve(
         weather: WeatherApiResponse,
         rsoAlerts: List<RegionalAlert>,
-        nowMs: Long = System.currentTimeMillis()
+        nowMs: Long = System.currentTimeMillis(),
+        sourcesComplete: Boolean = true
     ): WidgetAlertStatus {
         val loc = weather.location
         val countryNorm = loc.country.lowercase(Locale.ROOT).trim()
@@ -167,6 +170,15 @@ object WidgetAlertHelper {
                 isUpcoming = isUpcoming,
                 title = title,
                 badgeText = formatBadge(level, isUpcoming)
+            )
+        }
+
+        if (isPoland && !sourcesComplete) {
+            return WidgetAlertStatus(
+                level = -1,
+                isUpcoming = false,
+                title = "Nie udało się sprawdzić ostrzeżeń",
+                badgeText = formatBadge(-1, false)
             )
         }
 
