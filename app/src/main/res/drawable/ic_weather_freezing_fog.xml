@@ -1,0 +1,39 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="64dp"
+    android:height="64dp"
+    android:viewportWidth="200"
+    android:viewportHeight="200">
+    <!-- Frost mist cloud -->
+    <path
+        android:fillAlpha="0.95"
+        android:pathData="M54,112 H146 C160,112 170,101 170,88 C170,75.5 160.5,65 148,63.5 C143,47 127.5,35 109,35 C88,35 70.5,50 67.5,70 C53.5,72 42.5,83.5 42.5,97.5 C42.5,105.5 47.5,112 54,112 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="136"
+                android:endY="112"
+                android:startX="74"
+                android:startY="36"
+                android:type="linear">
+                <item android:color="#FFE0F2FE" android:offset="0" />
+                <item android:color="#FF94A3B8" android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Icy fog lines -->
+    <path
+        android:pathData="M34,130 L122,130 M46,148 L118,148 M38,166 L132,166"
+        android:strokeAlpha="0.88"
+        android:strokeColor="#BAE6FD"
+        android:strokeLineCap="round"
+        android:strokeWidth="8" />
+    <!-- Rime / frost crystal -->
+    <path
+        android:pathData="M150,126 L150,162 M134.4,135 L165.6,153 M134.4,153 L165.6,135"
+        android:strokeColor="#38BDF8"
+        android:strokeLineCap="round"
+        android:strokeWidth="4.8" />
+    <path
+        android:fillColor="#E0F2FE"
+        android:pathData="M150,144m-4.5,0a4.5,4.5 0,1 1,9 0a4.5,4.5 0,1 1,-9 0" />
+</vector>

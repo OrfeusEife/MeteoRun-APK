@@ -1,0 +1,73 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="64dp"
+    android:height="64dp"
+    android:viewportWidth="200"
+    android:viewportHeight="200">
+    <!-- Storm-gray background cloud -->
+    <path
+        android:fillAlpha="0.92"
+        android:pathData="M90,94 H156 C167,94 176,85 176,74.5 C176,64.5 168.5,56.5 158.5,55.5 C154.5,42 142,32.5 127.5,32.5 C111,32.5 97,44.5 95,60.5 C84,62 76,71 76,82 C76,88.8 82,94 90,94 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="158"
+                android:endY="94"
+                android:startX="96"
+                android:startY="34"
+                android:type="linear">
+                <item android:color="#FF94A3B8" android:offset="0" />
+                <item android:color="#FF475569" android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Foreground winter storm cloud -->
+    <path
+        android:pathData="M54,124 H146 C162,124 174,111.5 174,96 C174,81.5 163,69.6 149,67.8 C143.6,48.8 126.4,35 106,35 C82.5,35 63.2,52.4 60,75 C44.2,77.2 32,90.5 32,106.6 C32,116.2 41.8,124 54,124 Z"
+        android:strokeAlpha="0.6"
+        android:strokeColor="#E2E8F0"
+        android:strokeWidth="1.8">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="134"
+                android:endY="124"
+                android:startX="68"
+                android:startY="36"
+                android:type="linear">
+                <item android:color="#FFF1F5F9" android:offset="0" />
+                <item android:color="#FF94A3B8" android:offset="0.58" />
+                <item android:color="#FF475569" android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path
+        android:pathData="M65,73 C69,53 86,40 106,40 C124,40 139,51 145,66"
+        android:strokeAlpha="0.7"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="3" />
+    <!-- Driving snow wind streaks -->
+    <path
+        android:pathData="M34,142 H112 C122,142 126,133 118,129"
+        android:strokeColor="#7DD3FC"
+        android:strokeLineCap="round"
+        android:strokeWidth="5.5" />
+    <path
+        android:pathData="M46,160 H136 C146,160 150,169 142,174"
+        android:strokeColor="#BAE6FD"
+        android:strokeLineCap="round"
+        android:strokeWidth="5.5" />
+    <!-- Snow crystals caught in gale -->
+    <path
+        android:pathData="M144,132 L144,154 M134.5,137.5 L153.5,148.5 M134.5,148.5 L153.5,137.5"
+        android:strokeColor="#E0F2FE"
+        android:strokeLineCap="round"
+        android:strokeWidth="3.6" />
+    <path
+        android:pathData="M82,166 L82,186 M73.3,171 L90.7,181 M73.3,181 L90.7,171"
+        android:strokeColor="#7DD3FC"
+        android:strokeLineCap="round"
+        android:strokeWidth="3.4" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M56,174m-4,0a4,4 0,1 1,8 0a4,4 0,1 1,-8 0 M162,162m-4.2,0a4.2,4.2 0,1 1,8.4 0a4.2,4.2 0,1 1,-8.4 0" />
+</vector>

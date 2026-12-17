@@ -1,0 +1,43 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="64dp"
+    android:height="64dp"
+    android:viewportWidth="200"
+    android:viewportHeight="200">
+    <!-- Soft outer droplet shadow -->
+    <path
+        android:fillAlpha="0.18"
+        android:fillColor="#0F172A"
+        android:pathData="M100,28 C126,64 152,98 152,130 C152,159 128.7,180 100,180 C71.3,180 48,159 48,130 C48,98 74,64 100,28 Z" />
+    <!-- Main water droplet -->
+    <path
+        android:pathData="M100,22 C126,58 152,92 152,124 C152,153 128.7,174 100,174 C71.3,174 48,153 48,124 C48,92 74,58 100,22 Z"
+        android:strokeAlpha="0.7"
+        android:strokeColor="#BAE6FD"
+        android:strokeWidth="3">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="136"
+                android:endY="170"
+                android:startX="70"
+                android:startY="36"
+                android:type="linear">
+                <item android:color="#FFE0F2FE" android:offset="0" />
+                <item android:color="#FF38BDF8" android:offset="0.45" />
+                <item android:color="#FF0284C7" android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Specular crescent highlight -->
+    <path
+        android:pathData="M73,124 C73,140 83,152 96,155"
+        android:strokeAlpha="0.85"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="8" />
+    <!-- Small upper shine dot -->
+    <path
+        android:fillAlpha="0.85"
+        android:fillColor="#FFFFFF"
+        android:pathData="M82,92 A6,6 0 1,1 70,92 A6,6 0 1,1 82,92 Z" />
+</vector>

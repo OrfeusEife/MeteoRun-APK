@@ -1,0 +1,44 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="64dp"
+    android:height="64dp"
+    android:viewportWidth="200"
+    android:viewportHeight="200">
+    <!-- Outer soft corona glow -->
+    <path
+        android:fillAlpha="0.18"
+        android:fillColor="#FCD34D"
+        android:pathData="M100,100m-70,0a70,70 0,1 1,140 0a70,70 0,1 1,-140 0" />
+    <path
+        android:fillAlpha="0.22"
+        android:fillColor="#FBBF24"
+        android:pathData="M100,100m-56,0a56,56 0,1 1,112 0a56,56 0,1 1,-112 0" />
+    <!-- Subtle radiant rays -->
+    <path
+        android:pathData="M100,20 L100,32 M100,168 L100,180 M20,100 L32,100 M168,100 L180,100 M43.4,43.4 L52,52 M148,148 L156.6,156.6 M43.4,156.6 L52,148 M148,52 L156.6,43.4"
+        android:strokeAlpha="0.85"
+        android:strokeColor="#FBBF24"
+        android:strokeLineCap="round"
+        android:strokeWidth="6.5" />
+    <!-- Sun core gradient orb -->
+    <path android:pathData="M100,100m-44,0a44,44 0,1 1,88 0a44,44 0,1 1,-88 0">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:centerX="84"
+                android:centerY="82"
+                android:gradientRadius="62"
+                android:type="radial">
+                <item android:color="#FFFFFBEB" android:offset="0" />
+                <item android:color="#FFFCD34D" android:offset="0.45" />
+                <item android:color="#FFFB923C" android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Specular rim highlight -->
+    <path
+        android:pathData="M74,80 A33,33 0,0 1,118 74"
+        android:strokeAlpha="0.72"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="4.2" />
+</vector>

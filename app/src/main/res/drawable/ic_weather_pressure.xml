@@ -1,0 +1,57 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="64dp"
+    android:height="64dp"
+    android:viewportWidth="200"
+    android:viewportHeight="200">
+    <!-- Gauge outer dial background -->
+    <path
+        android:fillAlpha="0.22"
+        android:fillColor="#0F172A"
+        android:pathData="M100,24 A76,76 0 1,1 99.9,24 Z" />
+    <!-- Outer silver-sky ring -->
+    <path
+        android:pathData="M100,26 A74,74 0 1,1 99.9,26 Z"
+        android:strokeWidth="11">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:endX="156"
+                android:endY="160"
+                android:startX="44"
+                android:startY="40"
+                android:type="linear">
+                <item android:color="#FFE2E8F0" android:offset="0" />
+                <item android:color="#FF94A3B8" android:offset="0.55" />
+                <item android:color="#FF64748B" android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Active barometer arc (low -> high pressure) -->
+    <path
+        android:pathData="M52,138 A60,60 0 1,1 148,138"
+        android:strokeLineCap="round"
+        android:strokeWidth="11">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:endX="156"
+                android:endY="100"
+                android:startX="44"
+                android:startY="100"
+                android:type="linear">
+                <item android:color="#FF38BDF8" android:offset="0" />
+                <item android:color="#FF34D399" android:offset="0.5" />
+                <item android:color="#FFFBBF24" android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Gauge needle pointing toward balanced/high -->
+    <path
+        android:pathData="M100,110 L132,68"
+        android:strokeColor="#F8FAFC"
+        android:strokeLineCap="round"
+        android:strokeWidth="11" />
+    <!-- Center hub -->
+    <path
+        android:fillColor="#38BDF8"
+        android:pathData="M113,110 A13,13 0 1,1 87,110 A13,13 0 1,1 113,110 Z" />
+</vector>

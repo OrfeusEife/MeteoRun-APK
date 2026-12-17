@@ -1,0 +1,59 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="64dp"
+    android:height="64dp"
+    android:viewportWidth="200"
+    android:viewportHeight="200">
+    <!-- Night aura and moon behind cloud -->
+    <path
+        android:fillAlpha="0.16"
+        android:fillColor="#A5B4FC"
+        android:pathData="M138,66m-40,0a40,40 0,1 1,80 0a40,40 0,1 1,-80 0" />
+    <path android:pathData="M140,36 A30,30 0,1 0,162 82 A23,23 0,1 1,140 36 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="162"
+                android:endY="86"
+                android:startX="110"
+                android:startY="36"
+                android:type="linear">
+                <item android:color="#FFFFFFFF" android:offset="0" />
+                <item android:color="#FFE0E7FF" android:offset="0.5" />
+                <item android:color="#FFA5B4FC" android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path
+        android:fillColor="#F8FAFC"
+        android:pathData="M162,38 Q162,45 169,45 Q162,45 162,52 Q162,45 155,45 Q162,45 162,38 Z" />
+    <!-- Foreground cloud shadow -->
+    <path
+        android:fillAlpha="0.16"
+        android:fillColor="#0F172A"
+        android:pathData="M54,154 H146 C162,154 174,141.5 174,126 C174,111.5 163,99.6 149,97.8 C143.6,78.8 126.4,65 106,65 C82.5,65 63.2,82.4 60,105 C44.2,107.2 32,120.5 32,136.6 C32,146.2 41.8,154 54,154 Z" />
+    <!-- Foreground cloud -->
+    <path
+        android:pathData="M54,148 H146 C162,148 174,135.5 174,120 C174,105.5 163,93.6 149,91.8 C143.6,72.8 126.4,59 106,59 C82.5,59 63.2,76.4 60,99 C44.2,101.2 32,114.5 32,130.6 C32,140.2 41.8,148 54,148 Z"
+        android:strokeAlpha="0.7"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="2">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="135"
+                android:endY="148"
+                android:startX="70"
+                android:startY="60"
+                android:type="linear">
+                <item android:color="#FFFFFFFF" android:offset="0" />
+                <item android:color="#FFF1F5F9" android:offset="0.55" />
+                <item android:color="#FFCBD5E1" android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path
+        android:pathData="M65,97 C69,77 86,64 106,64 C124,64 139,75 145,90"
+        android:strokeAlpha="0.85"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="3.5" />
+</vector>

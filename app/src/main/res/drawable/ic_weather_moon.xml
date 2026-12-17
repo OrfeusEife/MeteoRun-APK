@@ -1,0 +1,48 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="64dp"
+    android:height="64dp"
+    android:viewportWidth="200"
+    android:viewportHeight="200">
+    <!-- Soft indigo night aura -->
+    <path
+        android:fillAlpha="0.16"
+        android:fillColor="#A5B4FC"
+        android:pathData="M96,102m-62,0a62,62 0,1 1,124 0a62,62 0,1 1,-124 0" />
+    <!-- Crescent moon -->
+    <path android:pathData="M114,50 A48,48 0,1 0,146 122 A36,36 0,1 1,114 50 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="146"
+                android:endY="146"
+                android:startX="58"
+                android:startY="54"
+                android:type="linear">
+                <item android:color="#FFFFFFFF" android:offset="0" />
+                <item android:color="#FFE0E7FF" android:offset="0.5" />
+                <item android:color="#FFA5B4FC" android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Subtle lunar craters -->
+    <path
+        android:fillAlpha="0.24"
+        android:fillColor="#818CF8"
+        android:pathData="M82,110m-7,0a7,7 0,1 1,14 0a7,7 0,1 1,-14 0" />
+    <path
+        android:fillAlpha="0.2"
+        android:fillColor="#818CF8"
+        android:pathData="M95,84m-4.5,0a4.5,4.5 0,1 1,9 0a4.5,4.5 0,1 1,-9 0" />
+    <!-- 4-point twinkling stars -->
+    <path
+        android:fillColor="#F8FAFC"
+        android:pathData="M142,46 Q142,57 153,57 Q142,57 142,68 Q142,57 131,57 Q142,57 142,46 Z" />
+    <path
+        android:fillAlpha="0.9"
+        android:fillColor="#E0E7FF"
+        android:pathData="M158,84 Q158,91 165,91 Q158,91 158,98 Q158,91 151,91 Q158,91 158,84 Z" />
+    <path
+        android:fillAlpha="0.85"
+        android:fillColor="#E0E7FF"
+        android:pathData="M60,54 Q60,62 68,62 Q60,62 60,70 Q60,62 52,62 Q60,62 60,54 Z" />
+</vector>

@@ -1,0 +1,78 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="64dp"
+    android:height="64dp"
+    android:viewportWidth="200"
+    android:viewportHeight="200">
+    <!-- Secondary deep storm cloud -->
+    <path
+        android:fillAlpha="0.92"
+        android:pathData="M90,94 H156 C167,94 176,85 176,74.5 C176,64.5 168.5,56.5 158.5,55.5 C154.5,42 142,32.5 127.5,32.5 C111,32.5 97,44.5 95,60.5 C84,62 76,71 76,82 C76,88.8 82,94 90,94 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="158"
+                android:endY="94"
+                android:startX="96"
+                android:startY="34"
+                android:type="linear">
+                <item android:color="#FF64748B" android:offset="0" />
+                <item android:color="#FF1E293B" android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Foreground storm cloud -->
+    <path
+        android:pathData="M54,124 H146 C162,124 174,111.5 174,96 C174,81.5 163,69.6 149,67.8 C143.6,48.8 126.4,35 106,35 C82.5,35 63.2,52.4 60,75 C44.2,77.2 32,90.5 32,106.6 C32,116.2 41.8,124 54,124 Z"
+        android:strokeAlpha="0.45"
+        android:strokeColor="#E2E8F0"
+        android:strokeWidth="1.6">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="136"
+                android:endY="124"
+                android:startX="68"
+                android:startY="36"
+                android:type="linear">
+                <item android:color="#FFCBD5E1" android:offset="0" />
+                <item android:color="#FF64748B" android:offset="0.52" />
+                <item android:color="#FF1E293B" android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Lightning bolt -->
+    <path
+        android:pathData="M110,104 L86,142 H103 L93,176 L126,132 H108 L118,104 Z"
+        android:strokeColor="#FEF9C3"
+        android:strokeLineJoin="round"
+        android:strokeWidth="1.4">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="106"
+                android:endY="176"
+                android:startX="102"
+                android:startY="104"
+                android:type="linear">
+                <item android:color="#FFFEF9C3" android:offset="0" />
+                <item android:color="#FFF59E0B" android:offset="0.45" />
+                <item android:color="#FFEA580C" android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- 6-point snowflakes flanking thunderbolt -->
+    <path
+        android:pathData="M62,138 L62,162 M51.6,144 L72.4,156 M51.6,156 L72.4,144"
+        android:strokeColor="#7DD3FC"
+        android:strokeLineCap="round"
+        android:strokeWidth="3.8" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M62,150m-3,0a3,3 0,1 1,6 0a3,3 0,1 1,-6 0" />
+    <path
+        android:pathData="M142,140 L142,164 M131.6,146 L152.4,158 M131.6,158 L152.4,146"
+        android:strokeColor="#BAE6FD"
+        android:strokeLineCap="round"
+        android:strokeWidth="3.8" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M142,152m-3,0a3,3 0,1 1,6 0a3,3 0,1 1,-6 0" />
+</vector>

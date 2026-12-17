@@ -1,0 +1,6 @@
+{
+  "name": "MeteoRun",
+  "description": "Inteligentna prognoza pogody, ostrzeżenia IMGW/RSO i centrum analityczne dla biegaczy.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,50 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="64dp"
+    android:height="64dp"
+    android:viewportWidth="200"
+    android:viewportHeight="200">
+    <!-- Storm cloud -->
+    <path
+        android:fillAlpha="0.92"
+        android:fillColor="#334155"
+        android:pathData="M90,94 H156 C167,94 176,85 176,74.5 C176,64.5 168.5,56.5 158.5,55.5 C154.5,42 142,32.5 127.5,32.5 C111,32.5 97,44.5 95,60.5 C84,62 76,71 76,82 C76,88.8 82,94 90,94 Z" />
+    <path
+        android:pathData="M54,126 H146 C162,126 174,113.5 174,98 C174,83.5 163,71.6 149,69.8 C143.6,50.8 126.4,37 106,37 C82.5,37 63.2,54.4 60,77 C44.2,79.2 32,92.5 32,108.6 C32,118.2 41.8,126 54,126 Z"
+        android:strokeAlpha="0.55"
+        android:strokeColor="#E2E8F0"
+        android:strokeWidth="1.8">
+        <aapt:attr name="android:fillColor">
+            <gradient android:endX="134" android:endY="126" android:startX="68" android:startY="38" android:type="linear">
+                <item android:color="#FFCBD5E1" android:offset="0" />
+                <item android:color="#FF64748B" android:offset="0.52" />
+                <item android:color="#FF1E293B" android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Faceted ice hailstones -->
+    <path
+        android:fillColor="#7DD3FC"
+        android:pathData="M68,138 L78,145 L75,157 L61,157 L58,145 Z"
+        android:strokeColor="#2563EB"
+        android:strokeLineJoin="round"
+        android:strokeWidth="2.4" />
+    <path
+        android:fillColor="#BAE6FD"
+        android:pathData="M100,148 L112,156 L109,170 L91,170 L88,156 Z"
+        android:strokeColor="#2563EB"
+        android:strokeLineJoin="round"
+        android:strokeWidth="2.6" />
+    <path
+        android:fillColor="#7DD3FC"
+        android:pathData="M134,138 L144,145 L141,157 L127,157 L124,145 Z"
+        android:strokeColor="#2563EB"
+        android:strokeLineJoin="round"
+        android:strokeWidth="2.4" />
+    <!-- Facet highlights -->
+    <path
+        android:pathData="M64,145 L68,141 M96,156 L100,151 M130,145 L134,141"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="2.2" />
+</vector>

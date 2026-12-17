@@ -1,0 +1,59 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="64dp"
+    android:height="64dp"
+    android:viewportWidth="200"
+    android:viewportHeight="200">
+    <!-- Secondary cloud -->
+    <path
+        android:fillAlpha="0.9"
+        android:pathData="M90,94 H156 C167,94 176,85 176,74.5 C176,64.5 168.5,56.5 158.5,55.5 C154.5,42 142,32.5 127.5,32.5 C111,32.5 97,44.5 95,60.5 C84,62 76,71 76,82 C76,88.8 82,94 90,94 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:endX="158" android:endY="94" android:startX="96" android:startY="34" android:type="linear">
+                <item android:color="#FFCBD5E1" android:offset="0" />
+                <item android:color="#FF64748B" android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Foreground cloud -->
+    <path
+        android:pathData="M54,126 H146 C162,126 174,113.5 174,98 C174,83.5 163,71.6 149,69.8 C143.6,50.8 126.4,37 106,37 C82.5,37 63.2,54.4 60,77 C44.2,79.2 32,92.5 32,108.6 C32,118.2 41.8,126 54,126 Z"
+        android:strokeAlpha="0.65"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="1.8">
+        <aapt:attr name="android:fillColor">
+            <gradient android:endX="134" android:endY="126" android:startX="68" android:startY="38" android:type="linear">
+                <item android:color="#FFFFFFFF" android:offset="0" />
+                <item android:color="#FFF1F5F9" android:offset="0.58" />
+                <item android:color="#FFCBD5E1" android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Raindrop (left) -->
+    <path android:pathData="M72,140 C76,147 78,152 76.5,156.5 A6.8,6.8 0,1 1,64 153 C65.5,148.5 68,144 72,140 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:endX="68" android:endY="164" android:startX="74" android:startY="140" android:type="linear">
+                <item android:color="#FFE0F2FE" android:offset="0" />
+                <item android:color="#FF2563EB" android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Snowflake (center-right) -->
+    <path
+        android:pathData="M116,138 L116,166 M103.8,145 L128.2,159 M103.8,159 L128.2,145"
+        android:strokeColor="#E0F2FE"
+        android:strokeLineCap="round"
+        android:strokeWidth="4.4" />
+    <path
+        android:fillColor="#7DD3FC"
+        android:pathData="M116,152m-3.5,0a3.5,3.5 0,1 1,7 0a3.5,3.5 0,1 1,-7 0" />
+    <!-- Second raindrop (far right) -->
+    <path android:pathData="M144,138 C147.5,144 149,148.5 147.5,152.5 A5.8,5.8 0,1 1,137 149.5 C138.5,145.5 140.5,142 144,138 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:endX="140" android:endY="159" android:startX="146" android:startY="138" android:type="linear">
+                <item android:color="#FFE0F2FE" android:offset="0" />
+                <item android:color="#FF2563EB" android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>

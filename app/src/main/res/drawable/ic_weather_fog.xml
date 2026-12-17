@@ -1,0 +1,42 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="64dp"
+    android:height="64dp"
+    android:viewportWidth="200"
+    android:viewportHeight="200">
+    <!-- Soft misty cloud top -->
+    <path
+        android:fillAlpha="0.92"
+        android:pathData="M54,114 H146 C160,114 170,103 170,90 C170,77.5 160.5,67 148,65.5 C143,49 127.5,37 109,37 C88,37 70.5,52 67.5,72 C53.5,74 42.5,85.5 42.5,99.5 C42.5,107.5 47.5,114 54,114 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="136"
+                android:endY="114"
+                android:startX="74"
+                android:startY="38"
+                android:type="linear">
+                <item android:color="#FFF8FAFC" android:offset="0" />
+                <item android:color="#FFCBD5E1" android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Layered fog bands -->
+    <path
+        android:pathData="M34,130 L166,130"
+        android:strokeAlpha="0.92"
+        android:strokeColor="#E2E8F0"
+        android:strokeLineCap="round"
+        android:strokeWidth="8.5" />
+    <path
+        android:pathData="M48,148 L154,148"
+        android:strokeAlpha="0.82"
+        android:strokeColor="#93C5FD"
+        android:strokeLineCap="round"
+        android:strokeWidth="8" />
+    <path
+        android:pathData="M38,166 L142,166"
+        android:strokeAlpha="0.72"
+        android:strokeColor="#CBD5E1"
+        android:strokeLineCap="round"
+        android:strokeWidth="7.5" />
+</vector>

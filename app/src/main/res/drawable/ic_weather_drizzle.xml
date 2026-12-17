@@ -1,0 +1,65 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="64dp"
+    android:height="64dp"
+    android:viewportWidth="200"
+    android:viewportHeight="200">
+    <!-- Back cloud -->
+    <path
+        android:fillAlpha="0.9"
+        android:pathData="M90,94 H156 C167,94 176,85 176,74.5 C176,64.5 168.5,56.5 158.5,55.5 C154.5,42 142,32.5 127.5,32.5 C111,32.5 97,44.5 95,60.5 C84,62 76,71 76,82 C76,88.8 82,94 90,94 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="158"
+                android:endY="94"
+                android:startX="96"
+                android:startY="34"
+                android:type="linear">
+                <item android:color="#FFCBD5E1" android:offset="0" />
+                <item android:color="#FF64748B" android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Foreground cloud -->
+    <path
+        android:pathData="M54,126 H146 C162,126 174,113.5 174,98 C174,83.5 163,71.6 149,69.8 C143.6,50.8 126.4,37 106,37 C82.5,37 63.2,54.4 60,77 C44.2,79.2 32,92.5 32,108.6 C32,118.2 41.8,126 54,126 Z"
+        android:strokeAlpha="0.65"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="1.8">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="134"
+                android:endY="126"
+                android:startX="68"
+                android:startY="38"
+                android:type="linear">
+                <item android:color="#FFFFFFFF" android:offset="0" />
+                <item android:color="#FFF1F5F9" android:offset="0.55" />
+                <item android:color="#FFCBD5E1" android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path
+        android:pathData="M65,75 C69,55 86,42 106,42 C124,42 139,53 145,68"
+        android:strokeAlpha="0.82"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="3.2" />
+    <!-- Fine diagonal drizzle drops -->
+    <path
+        android:pathData="M70,140 L63,154 M96,144 L89,158 M122,140 L115,154 M80,162 L75,172 M110,164 L105,174 M138,158 L133,168"
+        android:strokeLineCap="round"
+        android:strokeWidth="5.2">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:endX="100"
+                android:endY="176"
+                android:startX="100"
+                android:startY="138"
+                android:type="linear">
+                <item android:color="#FFBAE6FD" android:offset="0" />
+                <item android:color="#FF38BDF8" android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>

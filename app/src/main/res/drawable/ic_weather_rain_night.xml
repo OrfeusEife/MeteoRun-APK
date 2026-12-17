@@ -1,0 +1,85 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="64dp"
+    android:height="64dp"
+    android:viewportWidth="200"
+    android:viewportHeight="200">
+    <!-- Moon peeking behind cloud -->
+    <path
+        android:fillAlpha="0.16"
+        android:fillColor="#A5B4FC"
+        android:pathData="M138,56m-36,0a36,36 0,1 1,72 0a36,36 0,1 1,-72 0" />
+    <path android:pathData="M140,30 A28,28 0,1 0,160 72 A21,21 0,1 1,140 30 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="160"
+                android:endY="76"
+                android:startX="114"
+                android:startY="30"
+                android:type="linear">
+                <item android:color="#FFFFFFFF" android:offset="0" />
+                <item android:color="#FFE0E7FF" android:offset="0.5" />
+                <item android:color="#FFA5B4FC" android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Foreground cloud shadow -->
+    <path
+        android:fillAlpha="0.15"
+        android:fillColor="#0F172A"
+        android:pathData="M54,132 H146 C162,132 174,119.5 174,104 C174,89.5 163,77.6 149,75.8 C143.6,56.8 126.4,43 106,43 C82.5,43 63.2,60.4 60,83 C44.2,85.2 32,98.5 32,114.6 C32,124.2 41.8,132 54,132 Z" />
+    <!-- Foreground cloud -->
+    <path
+        android:pathData="M54,126 H146 C162,126 174,113.5 174,98 C174,83.5 163,71.6 149,69.8 C143.6,50.8 126.4,37 106,37 C82.5,37 63.2,54.4 60,77 C44.2,79.2 32,92.5 32,108.6 C32,118.2 41.8,126 54,126 Z"
+        android:strokeAlpha="0.65"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="1.8">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="134"
+                android:endY="126"
+                android:startX="68"
+                android:startY="38"
+                android:type="linear">
+                <item android:color="#FFFFFFFF" android:offset="0" />
+                <item android:color="#FFF1F5F9" android:offset="0.58" />
+                <item android:color="#FFCBD5E1" android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path
+        android:pathData="M65,75 C69,55 86,42 106,42 C124,42 139,53 145,68"
+        android:strokeAlpha="0.82"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="3.2" />
+    <!-- Glossy angled raindrops -->
+    <path android:pathData="M78,140 C82.5,147 84.5,152.5 83,157 A7,7 0,1 1,70 153 C71.5,148.5 74,144 78,140 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="74"
+                android:endY="165"
+                android:startX="80"
+                android:startY="140"
+                android:type="linear">
+                <item android:color="#FFE0F2FE" android:offset="0" />
+                <item android:color="#FF38BDF8" android:offset="0.35" />
+                <item android:color="#FF2563EB" android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path android:pathData="M114,145 C118.5,152 120.5,157.5 119,162 A7,7 0,1 1,106 158 C107.5,153.5 110,149 114,145 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="110"
+                android:endY="170"
+                android:startX="116"
+                android:startY="145"
+                android:type="linear">
+                <item android:color="#FFE0F2FE" android:offset="0" />
+                <item android:color="#FF38BDF8" android:offset="0.35" />
+                <item android:color="#FF2563EB" android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>
