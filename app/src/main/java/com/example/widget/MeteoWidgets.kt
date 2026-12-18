@@ -434,7 +434,6 @@ class MeteoWeatherWidget : GlanceAppWidget() {
         }
         val humidity = prefs.lastWeatherHumidity
         val pressure = prefs.lastWeatherPressureMb.roundToInt()
-        val bestWindow = prefs.lastBestRunWindow.ifBlank { "17:00 – 19:00" }
         val rsoLevel = prefs.lastWeatherRsoLevel
         val rsoUpcoming = prefs.lastWeatherRsoUpcoming
         val rsoTitle = prefs.lastWeatherRsoTitle.ifBlank { "Alert" }
@@ -731,50 +730,12 @@ class MeteoWeatherWidget : GlanceAppWidget() {
                                                     ),
                                                     maxLines = 1
                                                 )
-                                                if (isXl && slot.precipHint.isNotEmpty()) {
-                                                    Text(
-                                                        text = slot.precipHint,
-                                                        style = TextStyle(
-                                                            color = COLOR_BRAND_ACCENT,
-                                                            fontSize = 10.sp
-                                                        ),
-                                                        maxLines = 1
-                                                    )
-                                                }
                                             }
                                         }
                                     }
                                 }
                             }
 
-                            if (isXl || upcomingHoursWithIcons.isEmpty()) {
-                                Spacer(GlanceModifier.height(7.dp))
-                                Box(
-                                    modifier = GlanceModifier
-                                        .fillMaxWidth()
-                                        .cornerRadius(12.dp)
-                                        .background(COLOR_PILL_BG)
-                                        .padding(horizontal = 10.dp, vertical = 6.dp)
-                                ) {
-                                    Row(verticalAlignment = Alignment.Vertical.CenterVertically) {
-                                        Image(
-                                            provider = ImageProvider(R.drawable.ic_widget_runner),
-                                            contentDescription = "Okno biegowe",
-                                            modifier = GlanceModifier.size(15.dp)
-                                        )
-                                        Spacer(GlanceModifier.width(6.dp))
-                                        Text(
-                                            text = "Okno: $bestWindow",
-                                            style = TextStyle(
-                                                color = COLOR_TEXT_PRIMARY,
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.Medium
-                                            ),
-                                            maxLines = 1
-                                        )
-                                    }
-                                }
-                            }
                         }
 
                         isWide -> {
