@@ -985,21 +985,24 @@ private fun DayLengthCard(weather: WeatherApiResponse) {
                 drawCurveSegment(horizon.sunsetFrac, 1f, nightStrokeColor, 1.8.dp.toPx(), nightDash)
                 drawCurveSegment(horizon.sunriseFrac, horizon.sunsetFrac, Color(0xFFF59E0B), 3.dp.toPx(), null)
 
-                // Sunrise & sunset intersection nodes on the horizon
+                // Ikony na osi słońca: wschód i zachód na linii widnokręgu, południe słoneczne w szczycie łuku
                 if (horizon.hasValidTimes) {
-                    listOf(sunriseX, sunsetX).forEach { hx ->
-                        drawCircle(color = Color(0xFFF59E0B), radius = 4.8.dp.toPx(), center = Offset(hx, horizonY))
-                        drawCircle(color = palette.surfaceSolid, radius = 2.2.dp.toPx(), center = Offset(hx, horizonY))
-                    }
-                }
-
-                // Małe ikony: wschód, południe słoneczne i zachód (pod linią widnokręgu)
-                if (horizon.hasValidTimes) {
-                    val glyphY = horizonY + 15.dp.toPx()
+                    val discR = 10.dp.toPx()
+                    val glyphR = 7.dp.toPx()
                     val glyphColor = Color(0xFFF59E0B)
-                    drawSunGlyph(SunGlyphKind.SUNRISE, Offset(sunriseX, glyphY), 7.dp.toPx(), glyphColor)
-                    drawSunGlyph(SunGlyphKind.NOON, Offset(noonX, glyphY), 7.dp.toPx(), glyphColor)
-                    drawSunGlyph(SunGlyphKind.SUNSET, Offset(sunsetX, glyphY), 7.dp.toPx(), glyphColor)
+                    fun sunMarker(kind: SunGlyphKind, cx: Float, cy: Float) {
+                        drawCircle(color = palette.surfaceSolid.copy(alpha = 0.92f), radius = discR, center = Offset(cx, cy))
+                        drawCircle(
+                            color = glyphColor.copy(alpha = 0.55f),
+                            radius = discR,
+                            center = Offset(cx, cy),
+                            style = Stroke(width = 1.dp.toPx())
+                        )
+                        drawSunGlyph(kind, Offset(cx, cy), glyphR, glyphColor)
+                    }
+                    sunMarker(SunGlyphKind.SUNRISE, sunriseX, horizonY)
+                    sunMarker(SunGlyphKind.SUNSET, sunsetX, horizonY)
+                    sunMarker(SunGlyphKind.NOON, noonX, yAt(horizon.noonFrac))
                 }
 
                 // Current Sun / Night orb position along the 24h trajectory

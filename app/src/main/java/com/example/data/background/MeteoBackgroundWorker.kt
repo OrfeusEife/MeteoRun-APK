@@ -172,12 +172,24 @@ object MeteoBackgroundEvaluator {
     }
 }
 
+private const val FALLBACK_LOCATION_NAME = "Moja lokalizacja"
+
 class MeteoBackgroundWorker(
     appContext: Context,
     params: WorkerParameters
 ) : CoroutineWorker(appContext, params) {
 
     @SuppressLint("MissingPermission")
+    private fun isSamePlace(query: String, coords: String): Boolean {
+        fun parse(s: String): Pair<Double, Double>? {
+            val p = s.split(",").mapNotNull { it.trim().toDoubleOrNull() }
+            return if (p.size == 2) p[0] to p[1] else null
+        }
+        val a = parse(query) ?: return false
+        val c = parse(coords) ?: return false
+        return kotlin.math.abs(a.first - c.first) < 0.1 && kotlin.math.abs(a.second - c.second) < 0.1
+    }
+
     private suspend fun resolveBestLocationQuery(fallbackCoords: String, fallbackCity: String): String {
         val hasCoarse = ContextCompat.checkSelfPermission(
             applicationContext,
@@ -236,11 +248,19 @@ class MeteoBackgroundWorker(
 
         return try {
             val query = resolveBestLocationQuery(prefs.lastCoords, prefs.lastCity)
+            // Gdy nie uda się ustalić nazwy miejscowości (np. brak odpowiedzi geokodera),
+            // zachowaj dotychczasową nazwę, jeśli to wciąż to samo miejsce.
+            val keepName = prefs.lastCity.takeIf {
+                it.isNotBlank() && it != FALLBACK_LOCATION_NAME && isSamePlace(query, prefs.lastCoords)
+            }
             val weather = WeatherNetworkService.fetchForecastSmart(
                 query,
+                preferredDisplayName = keepName,
                 apiKey = prefs.weatherApiKey,
                 provider = prefs.weatherProvider
             )
+            val savedName = weather.location.name.takeIf { it != FALLBACK_LOCATION_NAME }
+                ?: prefs.lastCity.ifBlank { weather.location.name }
             val nowSyncMs = System.currentTimeMillis()
             val wLat = weather.location.lat
             val wLon = weather.location.lon
@@ -250,9 +270,9 @@ class MeteoBackgroundWorker(
                 weather.location.name.ifBlank { query }
             }
             if (wLat != null && wLon != null) {
-                prefsRepo.saveLastLocationSnapshot(weather.location.name, wLat, wLon)
+                prefsRepo.saveLastLocationSnapshot(savedName, wLat, wLon)
             } else if (weather.location.name.isNotBlank()) {
-                prefsRepo.saveLastCity(weather.location.name)
+                prefsRepo.saveLastCity(savedName)
             }
 
             val rso = if (prefs.bgPushEnabled || prefs.ongoingStatusEnabled || prefs.statusBarTempEnabled || hasActiveWidgets) {

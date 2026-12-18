@@ -530,6 +530,8 @@ class MeteoWeatherWidget : GlanceAppWidget() {
 
                     Spacer(GlanceModifier.height(if (isTall) 8.dp else 4.dp))
 
+                    // Treść zajmuje tylko pozostałe miejsce, dzięki czemu pasek ostrzeżeń na dole nigdy nie znika.
+                    Column(modifier = GlanceModifier.fillMaxWidth().defaultWeight()) {
                     when {
                         isTall -> {
                             // Duży widżet (3x3 / 4x3 / 4x4): Hero zaraz pod nagłówkiem + duże czytelne kafelki i prognoza godzinowa
@@ -1077,7 +1079,7 @@ class MeteoWeatherWidget : GlanceAppWidget() {
                         }
                     }
 
-                    Spacer(GlanceModifier.defaultWeight())
+                    }
 
                     // Dolny pasek RSO / Ostrzeżeń (zawsze w 1 linii)
                     Row(
