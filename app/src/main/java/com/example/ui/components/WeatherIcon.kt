@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import android.content.Context
+import android.graphics.Bitmap
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
@@ -33,6 +34,8 @@ import coil.decode.isSvg
 import coil.fetch.SourceResult
 import coil.request.ImageRequest
 import coil.request.Options
+import coil.request.SuccessResult
+import kotlinx.coroutines.withTimeoutOrNull
 import com.example.model.IconSetMode
 import com.example.model.WeatherConstants
 import com.example.ui.theme.LocalMeteoTheme
@@ -309,6 +312,50 @@ fun resolveWeatherIconPrimaryUrl(
 ): String {
     return resolveExternalWeatherIconUrl(mode, code, isDay, text, cdnUrl)
         ?: resolveLocalWeatherIconAssetUrl(code, isDay, text)
+}
+
+/**
+ * Wczytuje tę samą ikonę, którą aplikacja pokazuje dla wybranego zestawu (IconSetMode),
+ * jako bitmapę dla widżetu. Gdy zestaw zewnętrzny jest niedostępny, użyje ikon lokalnych.
+ * Zwraca null, jeśli nic nie udało się wczytać (widżet użyje wtedy ikony zapasowej).
+ */
+suspend fun loadWeatherIconBitmap(
+    context: Context,
+    mode: IconSetMode,
+    code: Int,
+    isDay: Boolean,
+    text: String,
+    cdnUrl: String,
+    sizePx: Int
+): Bitmap? {
+    val loader = MeteoWeatherImageLoader.get(context, lightSurface = false)
+    val urls = listOfNotNull(
+        resolveExternalWeatherIconUrl(mode, code, isDay, text, cdnUrl),
+        resolveLocalWeatherIconAssetUrl(code, isDay, text)
+    )
+    for (url in urls) {
+        val result = withTimeoutOrNull(5_000L) {
+            try {
+                loader.execute(
+                    ImageRequest.Builder(context)
+                        .data(url)
+                        .size(sizePx)
+                        .allowHardware(false)
+                        .build()
+                )
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+        }
+        val drawable = (result as? SuccessResult)?.drawable ?: continue
+        val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+        drawable.setBounds(0, 0, sizePx, sizePx)
+        drawable.draw(android.graphics.Canvas(bitmap))
+        return bitmap
+    }
+    return null
 }
 
 @Composable

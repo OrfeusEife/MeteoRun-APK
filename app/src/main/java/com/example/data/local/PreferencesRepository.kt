@@ -69,8 +69,6 @@ data class UserPreferencesState(
     val orderConfig: DashboardOrderConfig = LayoutOrder.DEFAULT_ORDER_CONFIG,
     val lastCity: String = "",
     val lastCoords: String = "",
-    val locationIsGps: Boolean = false,
-    val widgetSyncNonce: Long = 0L,
     val onboardingDone: Boolean = false,
     val notifySoundEnabled: Boolean = true,
     val notifySoundPreset: NotificationSoundPreset = NotificationSoundPreset.SYSTEM,
@@ -120,8 +118,6 @@ class PreferencesRepository(private val context: Context) {
         val ORDER_CONFIG = stringPreferencesKey("meteoOrderConfig")
         val LAST_CITY = stringPreferencesKey("meteoLastCity")
         val LAST_COORDS = stringPreferencesKey("meteoLastCoords")
-        val LOCATION_IS_GPS = booleanPreferencesKey("meteoLocationIsGps")
-        val WIDGET_SYNC_NONCE = longPreferencesKey("meteoWidgetSyncNonce")
         val ONBOARDING_DONE = booleanPreferencesKey("meteoOnboardingDone")
         val NOTIFY_SOUND = booleanPreferencesKey("meteoNotifySound")
         val NOTIFY_PRESET = stringPreferencesKey("meteoNotifySoundPreset")
@@ -182,8 +178,6 @@ class PreferencesRepository(private val context: Context) {
             orderConfig = LayoutOrder.normalizeOrderConfig(orderRaw),
             lastCity = prefs[Keys.LAST_CITY].orEmpty(),
             lastCoords = prefs[Keys.LAST_COORDS].orEmpty(),
-            locationIsGps = prefs[Keys.LOCATION_IS_GPS] ?: false,
-            widgetSyncNonce = prefs[Keys.WIDGET_SYNC_NONCE] ?: 0L,
             onboardingDone = prefs[Keys.ONBOARDING_DONE] ?: false,
             notifySoundEnabled = prefs[Keys.NOTIFY_SOUND] ?: true,
             notifySoundPreset = NotificationSoundPreset.fromWire(prefs[Keys.NOTIFY_PRESET]),
@@ -271,19 +265,15 @@ class PreferencesRepository(private val context: Context) {
         context.meteoDataStore.edit { it[Keys.ORDER_CONFIG] = orderAdapter.toJson(config) }
     }
 
-    suspend fun saveLastCity(city: String, isGps: Boolean? = null) {
-        context.meteoDataStore.edit {
-            it[Keys.LAST_CITY] = city
-            if (isGps != null) it[Keys.LOCATION_IS_GPS] = isGps
-        }
+    suspend fun saveLastCity(city: String) {
+        context.meteoDataStore.edit { it[Keys.LAST_CITY] = city }
     }
 
-    suspend fun saveLastLocationSnapshot(city: String, lat: Double, lon: Double, isGps: Boolean? = null) {
+    suspend fun saveLastLocationSnapshot(city: String, lat: Double, lon: Double) {
         val coords = String.format(java.util.Locale.US, "%.4f,%.4f", lat, lon)
         context.meteoDataStore.edit {
             it[Keys.LAST_CITY] = city
             it[Keys.LAST_COORDS] = coords
-            if (isGps != null) it[Keys.LOCATION_IS_GPS] = isGps
         }
     }
 
@@ -334,9 +324,6 @@ class PreferencesRepository(private val context: Context) {
     }
 
     suspend fun saveWeatherWidgetSnapshot(
-        city: String? = null,
-        coords: String? = null,
-        locationIsGps: Boolean? = null,
         tempC: Double,
         feelsLikeC: Double,
         condCode: Int,
@@ -355,9 +342,6 @@ class PreferencesRepository(private val context: Context) {
         weeklyRunsCount: Int
     ) {
         context.meteoDataStore.edit {
-            if (!city.isNullOrBlank()) it[Keys.LAST_CITY] = city
-            if (!coords.isNullOrBlank()) it[Keys.LAST_COORDS] = coords
-            if (locationIsGps != null) it[Keys.LOCATION_IS_GPS] = locationIsGps
             it[Keys.LAST_WEATHER_TEMP] = tempC.toString()
             it[Keys.LAST_WEATHER_FEELS] = feelsLikeC.toString()
             it[Keys.LAST_WEATHER_CODE] = condCode
@@ -374,7 +358,6 @@ class PreferencesRepository(private val context: Context) {
             it[Keys.LAST_RUN_WINDOW] = bestRunWindow
             it[Keys.LAST_WEEKLY_KM] = weeklyKm.toString()
             it[Keys.LAST_WEEKLY_RUNS] = weeklyRunsCount
-            it[Keys.WIDGET_SYNC_NONCE] = System.currentTimeMillis()
         }
     }
 

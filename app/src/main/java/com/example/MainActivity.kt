@@ -392,7 +392,7 @@ fun MeteoRunApp(
                             onToggleSearch = { viewModel.toggleSearchOpen() },
                             onQueryChange = { viewModel.setCityQuery(it) },
                             onSubmitCity = { q ->
-                                if (q.isNotBlank()) viewModel.fetchWeather(q.trim(), isGpsLocation = false)
+                                if (q.isNotBlank()) viewModel.fetchWeather(q.trim())
                             },
                             onGpsClick = requestGpsLocation,
                             onOpenNotifications = { viewModel.setNotificationCenterOpen(true) },

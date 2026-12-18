@@ -178,46 +178,40 @@ class MeteoBackgroundWorker(
 ) : CoroutineWorker(appContext, params) {
 
     @SuppressLint("MissingPermission")
-    private suspend fun resolveBestLocationQuery(prefs: UserPreferencesState): String {
-        val fallbackCoords = prefs.lastCoords
-        val fallbackCity = prefs.lastCity
-        val allowGpsOverride = prefs.locationIsGps || (fallbackCoords.isBlank() && fallbackCity.isBlank())
+    private suspend fun resolveBestLocationQuery(fallbackCoords: String, fallbackCity: String): String {
+        val hasCoarse = ContextCompat.checkSelfPermission(
+            applicationContext,
+            Manifest.permission.ACCESS_COARSE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        val hasFine = ContextCompat.checkSelfPermission(
+            applicationContext,
+            Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
 
-        if (allowGpsOverride) {
-            val hasCoarse = ContextCompat.checkSelfPermission(
-                applicationContext,
-                Manifest.permission.ACCESS_COARSE_LOCATION
-            ) == PackageManager.PERMISSION_GRANTED
-            val hasFine = ContextCompat.checkSelfPermission(
-                applicationContext,
-                Manifest.permission.ACCESS_FINE_LOCATION
-            ) == PackageManager.PERMISSION_GRANTED
+        if (hasCoarse || hasFine) {
+            val fused = LocationServices.getFusedLocationProviderClient(applicationContext)
+            val current = withTimeoutOrNull(4500L) {
+                suspendCancellableCoroutine { cont ->
+                    val cts = CancellationTokenSource()
+                    cont.invokeOnCancellation { cts.cancel() }
+                    fused.getCurrentLocation(Priority.PRIORITY_BALANCED_POWER_ACCURACY, cts.token)
+                        .addOnSuccessListener { loc -> if (cont.isActive) cont.resume(loc) }
+                        .addOnFailureListener { if (cont.isActive) cont.resume(null) }
+                }
+            }
+            if (current != null) {
+                return String.format(Locale.US, "%.4f,%.4f", current.latitude, current.longitude)
+            }
 
-            if (hasCoarse || hasFine) {
-                val fused = LocationServices.getFusedLocationProviderClient(applicationContext)
-                val current = withTimeoutOrNull(4500L) {
-                    suspendCancellableCoroutine { cont ->
-                        val cts = CancellationTokenSource()
-                        cont.invokeOnCancellation { cts.cancel() }
-                        fused.getCurrentLocation(Priority.PRIORITY_BALANCED_POWER_ACCURACY, cts.token)
-                            .addOnSuccessListener { loc -> if (cont.isActive) cont.resume(loc) }
-                            .addOnFailureListener { if (cont.isActive) cont.resume(null) }
-                    }
+            val last = withTimeoutOrNull(2000L) {
+                suspendCancellableCoroutine { cont ->
+                    fused.lastLocation
+                        .addOnSuccessListener { loc -> if (cont.isActive) cont.resume(loc) }
+                        .addOnFailureListener { if (cont.isActive) cont.resume(null) }
                 }
-                if (current != null) {
-                    return String.format(Locale.US, "%.4f,%.4f", current.latitude, current.longitude)
-                }
-
-                val last = withTimeoutOrNull(2000L) {
-                    suspendCancellableCoroutine { cont ->
-                        fused.lastLocation
-                            .addOnSuccessListener { loc -> if (cont.isActive) cont.resume(loc) }
-                            .addOnFailureListener { if (cont.isActive) cont.resume(null) }
-                    }
-                }
-                if (last != null) {
-                    return String.format(Locale.US, "%.4f,%.4f", last.latitude, last.longitude)
-                }
+            }
+            if (last != null) {
+                return String.format(Locale.US, "%.4f,%.4f", last.latitude, last.longitude)
             }
         }
 
@@ -241,10 +235,9 @@ class MeteoBackgroundWorker(
         }
 
         return try {
-            val query = resolveBestLocationQuery(prefs)
+            val query = resolveBestLocationQuery(prefs.lastCoords, prefs.lastCity)
             val weather = WeatherNetworkService.fetchForecastSmart(
                 query,
-                preferredDisplayName = if (!prefs.locationIsGps) prefs.lastCity.takeIf { it.isNotBlank() } else null,
                 apiKey = prefs.weatherApiKey,
                 provider = prefs.weatherProvider
             )
@@ -256,20 +249,14 @@ class MeteoBackgroundWorker(
             } else {
                 weather.location.name.ifBlank { query }
             }
+            if (wLat != null && wLon != null) {
+                prefsRepo.saveLastLocationSnapshot(weather.location.name, wLat, wLon)
+            } else if (weather.location.name.isNotBlank()) {
+                prefsRepo.saveLastCity(weather.location.name)
+            }
 
-            val cachedRso = WeatherCacheStore.readRso(applicationContext)
-            val fetchedRso = if (prefs.bgPushEnabled || prefs.ongoingStatusEnabled || prefs.statusBarTempEnabled || hasActiveWidgets) {
+            val rso = if (prefs.bgPushEnabled || prefs.ongoingStatusEnabled || prefs.statusBarTempEnabled || hasActiveWidgets) {
                 runCatching { RsoService.fetchRegionalWarnings() }.getOrNull()
-            } else null
-
-            val effectiveRso = if (fetchedRso != null) {
-                val prevRsoState = com.example.model.RegionalWarningsState(
-                    alerts = cachedRso?.alerts.orEmpty(),
-                    notices = cachedRso?.notices.orEmpty(),
-                    rsoLoaded = cachedRso?.rsoLoaded == true,
-                    imgwLoaded = cachedRso?.imgwLoaded == true
-                )
-                RsoService.mergeWithFallbackState(prevRsoState, fetchedRso, nowSyncMs)
             } else null
 
             val existingStorm = WeatherCacheStore.readWeather(applicationContext)
@@ -283,21 +270,15 @@ class MeteoBackgroundWorker(
                 provider = prefs.weatherProvider,
                 queryKey = cacheQueryKey
             )
-            if (effectiveRso != null && (effectiveRso.rsoLoaded || effectiveRso.imgwLoaded)) {
+            if (rso != null && rso.error == null) {
                 WeatherCacheStore.saveRso(
                     context = applicationContext,
-                    alerts = effectiveRso.alerts,
-                    notices = effectiveRso.notices,
+                    alerts = rso.alerts,
                     fetchedAtMs = nowSyncMs,
-                    rsoLoaded = effectiveRso.rsoLoaded,
-                    imgwLoaded = effectiveRso.imgwLoaded
+                    rsoLoaded = rso.rsoLoaded,
+                    imgwLoaded = rso.imgwLoaded
                 )
             }
-
-            val rsoAlertsForEval = effectiveRso?.alerts ?: cachedRso?.alerts.orEmpty()
-            val sourcesComplete = effectiveRso?.let { it.rsoLoaded && it.imgwLoaded }
-                ?: cachedRso?.let { it.rsoLoaded && it.imgwLoaded }
-                ?: false
 
             runCatching {
                 val cur = weather.current
@@ -313,16 +294,15 @@ class MeteoBackgroundWorker(
                     ).text
                 } else "17:00 – 19:00"
 
+                val rsoAlerts = rso?.alerts.orEmpty()
                 val alertStatus = WidgetAlertHelper.resolve(
                     weather,
-                    rsoAlertsForEval,
+                    rsoAlerts,
                     System.currentTimeMillis(),
-                    sourcesComplete = sourcesComplete
+                    sourcesComplete = rso?.rsoLoaded == true && rso.imgwLoaded
                 )
 
                 prefsRepo.saveWeatherWidgetSnapshot(
-                    city = weather.location.name.takeIf { it.isNotBlank() },
-                    coords = cacheQueryKey.takeIf { it.isNotBlank() && it != "auto:ip" },
                     tempC = cur.tempC,
                     feelsLikeC = cur.feelslikeC,
                     condCode = cur.condition.code,
@@ -343,7 +323,9 @@ class MeteoBackgroundWorker(
                 MeteoWidgetUpdater.updateAllWidgets(applicationContext)
             }
 
-            val warningLabel = MeteoSystemNotifier.extractActiveWarningShortLabel(weather, rsoAlertsForEval)
+            val warningLabel = rso?.alerts?.let { alerts ->
+                MeteoSystemNotifier.extractActiveWarningShortLabel(weather, alerts)
+            }
 
             if (prefs.ongoingStatusEnabled || prefs.statusBarTempEnabled) {
                 MeteoSystemNotifier.showOngoingWeatherNotification(
@@ -367,7 +349,7 @@ class MeteoBackgroundWorker(
 
                 val candidate = MeteoBackgroundEvaluator.evaluateAlertCandidate(
                     weather = weather,
-                    rsoAlerts = rsoAlertsForEval,
+                    rsoAlerts = rso?.alerts.orEmpty(),
                     storm = storm
                 )
 

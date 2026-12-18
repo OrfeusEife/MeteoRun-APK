@@ -50,6 +50,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.rotate
@@ -88,6 +89,7 @@ import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 private fun fmtNum1(v: Double): String = String.format(Locale.US, "%.1f", v).replace('.', ',')
 
@@ -126,7 +128,7 @@ fun WeatherSection(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                if (loading || error.isNullOrBlank()) {
+                if (loading) {
                     CircularProgressIndicator(color = palette.accent)
                     Text(
                         text = "Pobieranie prognozy pogody…",
@@ -141,7 +143,7 @@ fun WeatherSection(
                         modifier = Modifier.size(36.dp)
                     )
                     Text(
-                        text = error,
+                        text = error ?: "Nie udało się załadować prognozy pogody.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = palette.textPrimary
                     )
@@ -303,7 +305,7 @@ private fun WeatherHeroCard(
                         .background(dotColor)
                 )
                 Text(
-                    text = if (alertStatus.level != 0) alertStatus.title else "Brak aktywnych i nadchodzących ostrzeżeń",
+                    text = if (alertStatus.level != 0) alertStatus.title else "Brak ostrzeżeń",
                     style = MaterialTheme.typography.bodySmall,
                     fontWeight = if (alertStatus.level != 0) FontWeight.SemiBold else FontWeight.Normal,
                     color = if (alertStatus.level != 0) palette.textPrimary else palette.textSecondary,
@@ -991,6 +993,15 @@ private fun DayLengthCard(weather: WeatherApiResponse) {
                     }
                 }
 
+                // Małe ikony: wschód, południe słoneczne i zachód (pod linią widnokręgu)
+                if (horizon.hasValidTimes) {
+                    val glyphY = horizonY + 15.dp.toPx()
+                    val glyphColor = Color(0xFFF59E0B)
+                    drawSunGlyph(SunGlyphKind.SUNRISE, Offset(sunriseX, glyphY), 7.dp.toPx(), glyphColor)
+                    drawSunGlyph(SunGlyphKind.NOON, Offset(noonX, glyphY), 7.dp.toPx(), glyphColor)
+                    drawSunGlyph(SunGlyphKind.SUNSET, Offset(sunsetX, glyphY), 7.dp.toPx(), glyphColor)
+                }
+
                 // Current Sun / Night orb position along the 24h trajectory
                 if (horizon.isDaytime) {
                     drawCircle(
@@ -1084,15 +1095,15 @@ private fun DayLengthCard(weather: WeatherApiResponse) {
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Column {
-                Text("Wschód", style = MaterialTheme.typography.labelSmall, color = palette.textMuted)
+                SunLabel("Wschód", SunGlyphKind.SUNRISE, palette.textMuted)
                 Text(sunrise, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = palette.textPrimary)
             }
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("Południe", style = MaterialTheme.typography.labelSmall, color = palette.textMuted)
+                SunLabel("Południe słoneczne", SunGlyphKind.NOON, palette.textMuted)
                 Text(horizon.solarNoonLabel, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = palette.textSecondary)
             }
             Column(horizontalAlignment = Alignment.End) {
-                Text("Zachód", style = MaterialTheme.typography.labelSmall, color = palette.textMuted)
+                SunLabel("Zachód", SunGlyphKind.SUNSET, palette.textMuted)
                 Text(sunset, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = palette.textPrimary)
             }
         }
@@ -1102,6 +1113,70 @@ private fun DayLengthCard(weather: WeatherApiResponse) {
             style = MaterialTheme.typography.bodySmall,
             color = palette.textSecondary
         )
+    }
+}
+
+private enum class SunGlyphKind { SUNRISE, SUNSET, NOON }
+
+/** Rysuje małą ikonę słońca: wschód (strzałka w górę), zachód (strzałka w dół) lub górowanie (pełne słońce z promieniami). */
+private fun DrawScope.drawSunGlyph(kind: SunGlyphKind, center: Offset, radius: Float, color: Color) {
+    val strokeW = (radius * 0.2f).coerceAtLeast(1f)
+    fun ray(cx: Float, cy: Float, angleDeg: Float, from: Float, to: Float) {
+        val a = angleDeg * PI.toFloat() / 180f
+        drawLine(
+            color = color,
+            start = Offset(cx + cos(a) * from, cy + sin(a) * from),
+            end = Offset(cx + cos(a) * to, cy + sin(a) * to),
+            strokeWidth = strokeW,
+            cap = StrokeCap.Round
+        )
+    }
+    when (kind) {
+        SunGlyphKind.NOON -> {
+            drawCircle(color = color, radius = radius * 0.42f, center = center)
+            for (i in 0 until 8) ray(center.x, center.y, i * 45f, radius * 0.66f, radius * 0.98f)
+        }
+        SunGlyphKind.SUNRISE, SunGlyphKind.SUNSET -> {
+            val sunR = radius * 0.42f
+            drawArc(
+                color = color,
+                startAngle = 180f,
+                sweepAngle = 180f,
+                useCenter = true,
+                topLeft = Offset(center.x - sunR, center.y - sunR),
+                size = Size(sunR * 2f, sunR * 2f)
+            )
+            listOf(-150f, -90f, -30f).forEach { ray(center.x, center.y, it, radius * 0.64f, radius * 0.95f) }
+            drawLine(
+                color = color,
+                start = Offset(center.x - radius, center.y),
+                end = Offset(center.x + radius, center.y),
+                strokeWidth = strokeW,
+                cap = StrokeCap.Round
+            )
+            val shaftTop = center.y + radius * 0.34f
+            val shaftBottom = center.y + radius * 0.95f
+            drawLine(color, Offset(center.x, shaftTop), Offset(center.x, shaftBottom), strokeW, StrokeCap.Round)
+            val wing = radius * 0.28f
+            if (kind == SunGlyphKind.SUNRISE) {
+                drawLine(color, Offset(center.x, shaftTop), Offset(center.x - wing, shaftTop + wing), strokeW, StrokeCap.Round)
+                drawLine(color, Offset(center.x, shaftTop), Offset(center.x + wing, shaftTop + wing), strokeW, StrokeCap.Round)
+            } else {
+                drawLine(color, Offset(center.x, shaftBottom), Offset(center.x - wing, shaftBottom - wing), strokeW, StrokeCap.Round)
+                drawLine(color, Offset(center.x, shaftBottom), Offset(center.x + wing, shaftBottom - wing), strokeW, StrokeCap.Round)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SunLabel(text: String, kind: SunGlyphKind, textColor: Color) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Canvas(modifier = Modifier.size(15.dp)) {
+            drawSunGlyph(kind, Offset(size.width / 2f, size.height / 2f), size.minDimension / 2f * 0.92f, Color(0xFFF59E0B))
+        }
+        Spacer(Modifier.width(4.dp))
+        Text(text, style = MaterialTheme.typography.labelSmall, color = textColor)
     }
 }
 

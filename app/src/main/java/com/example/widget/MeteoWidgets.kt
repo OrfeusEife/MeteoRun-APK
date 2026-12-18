@@ -3,6 +3,7 @@ package com.example.widget
 import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
@@ -40,9 +41,6 @@ import androidx.glance.layout.width
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import com.example.MainActivity
 import com.example.R
 import com.example.data.background.MeteoBackgroundScheduler
@@ -50,18 +48,19 @@ import com.example.data.local.MeteoSystemNotifier
 import com.example.data.local.PreferencesRepository
 import com.example.data.local.WeatherCacheStore
 import com.example.data.network.RsoService
-import com.example.data.network.WeatherNetworkService
 import com.example.domain.RunnerMath
+import com.example.ui.components.loadWeatherIconBitmap
 import com.example.model.MobileTabId
 import com.example.model.RegionalAlert
 import com.example.model.RegionalAlertSeverity
-import com.example.model.RegionalWarningsState
 import com.example.model.WeatherApiResponse
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -191,7 +190,7 @@ object WidgetAlertHelper {
         return WidgetAlertStatus(
             level = 0,
             isUpcoming = false,
-            title = "Brak aktywnych i nadchodzących ostrzeżeń",
+            title = "Brak ostrzeżeń",
             badgeText = "Brak alertów"
         )
     }
@@ -276,8 +275,16 @@ data class WidgetHourlySlot(
     val hourLabel: String,
     val tempC: Int,
     val iconRes: Int,
-    val precipHint: String = ""
+    val precipHint: String = "",
+    val code: Int = 1000,
+    val isDay: Boolean = true,
+    val condText: String = "",
+    val cdnUrl: String = "",
+    val iconBitmap: Bitmap? = null
 )
+
+private fun widgetIcon(bitmap: Bitmap?, iconRes: Int): ImageProvider =
+    if (bitmap != null) ImageProvider(bitmap) else ImageProvider(iconRes)
 
 object WidgetHourlyHelper {
     fun extractUpcomingHours(
@@ -323,7 +330,11 @@ object WidgetHourlyHelper {
                     isDay = h.isDay == 1,
                     condText = h.condition.text
                 ),
-                precipHint = precipHint
+                precipHint = precipHint,
+                code = h.condition.code,
+                isDay = h.isDay == 1,
+                condText = RunnerMath.translateWeatherCondition(h.condition.code, h.isDay == 1, h.condition.text),
+                cdnUrl = h.condition.icon
             )
         }
     }
@@ -369,112 +380,7 @@ private fun buildWidgetLaunchIntent(context: Context, tab: MobileTabId): Intent 
 
 class RefreshWidgetAction : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
-        withContext(Dispatchers.IO) {
-            val prefsRepo = PreferencesRepository(context)
-            val prefs = prefsRepo.preferencesFlow.first()
-            val query = prefs.lastCoords.ifBlank { prefs.lastCity.ifBlank { "auto:ip" } }
-            val weather = runCatching {
-                WeatherNetworkService.fetchForecastSmart(
-                    rawQuery = query,
-                    preferredDisplayName = prefs.lastCity.takeIf { it.isNotBlank() },
-                    apiKey = prefs.weatherApiKey,
-                    provider = prefs.weatherProvider
-                )
-            }.getOrNull()
-
-            if (weather != null) {
-                val nowMs = System.currentTimeMillis()
-                val wLat = weather.location.lat
-                val wLon = weather.location.lon
-                val coords = if (wLat != null && wLon != null) {
-                    String.format(Locale.US, "%.4f,%.4f", wLat, wLon)
-                } else {
-                    prefs.lastCoords
-                }
-                val cacheQueryKey = coords.ifBlank { weather.location.name.ifBlank { query } }
-                val cachedRso = WeatherCacheStore.readRso(context)
-                val fetchedRso = runCatching { RsoService.fetchRegionalWarnings() }.getOrNull()
-                val resolvedRso = if (fetchedRso != null) {
-                    val prevRso = RegionalWarningsState(
-                        alerts = cachedRso?.alerts.orEmpty(),
-                        notices = cachedRso?.notices.orEmpty(),
-                        rsoLoaded = cachedRso?.rsoLoaded == true,
-                        imgwLoaded = cachedRso?.imgwLoaded == true
-                    )
-                    val merged = RsoService.mergeWithFallbackState(prevRso, fetchedRso, nowMs)
-                    if (merged.rsoLoaded || merged.imgwLoaded) {
-                        WeatherCacheStore.saveRso(
-                            context = context,
-                            alerts = merged.alerts,
-                            notices = merged.notices,
-                            fetchedAtMs = nowMs,
-                            rsoLoaded = merged.rsoLoaded,
-                            imgwLoaded = merged.imgwLoaded
-                        )
-                    }
-                    merged
-                } else null
-
-                val effectiveAlerts = resolvedRso?.alerts ?: cachedRso?.alerts.orEmpty()
-                val sourcesComplete = resolvedRso?.let { it.rsoLoaded && it.imgwLoaded }
-                    ?: cachedRso?.let { it.rsoLoaded && it.imgwLoaded }
-                    ?: false
-
-                val existingStorm = WeatherCacheStore.readWeather(context)
-                    ?.takeIf { WeatherCacheStore.matchesTarget(it, prefs.weatherProvider, weather.location.name, cacheQueryKey) }
-                    ?.stormTelemetry
-                WeatherCacheStore.saveWeather(
-                    context = context,
-                    weather = weather,
-                    stormTelemetry = existingStorm,
-                    fetchedAtMs = nowMs,
-                    provider = prefs.weatherProvider,
-                    queryKey = cacheQueryKey
-                )
-
-                val cur = weather.current
-                val today = weather.forecastDays.firstOrNull()
-                val allHours = weather.forecastDays.flatMap { it.hour }
-                val bestWin = if (allHours.size >= 2) {
-                    RunnerMath.findBestRunningWindow(
-                        hours = allHours,
-                        days = weather.forecastDays,
-                        aqi = cur.airQuality?.pm25?.toInt() ?: 1,
-                        fallbackChance = today?.day?.dailyChanceOfRain ?: 0,
-                        fallbackTotalMm = today?.day?.totalprecipMm ?: 0.0
-                    ).text
-                } else "17:00 – 19:00"
-                val alertStatus = WidgetAlertHelper.resolve(
-                    weather = weather,
-                    rsoAlerts = effectiveAlerts,
-                    nowMs = nowMs,
-                    sourcesComplete = sourcesComplete
-                )
-
-                prefsRepo.saveWeatherWidgetSnapshot(
-                    city = weather.location.name.takeIf { it.isNotBlank() },
-                    coords = coords.takeIf { it.isNotBlank() },
-                    tempC = cur.tempC,
-                    feelsLikeC = cur.feelslikeC,
-                    condCode = cur.condition.code,
-                    condText = cur.condition.text,
-                    isDay = cur.isDay == 1,
-                    windKph = cur.windKph,
-                    precipMm = cur.precipMm,
-                    precipChance = today?.day?.dailyChanceOfRain ?: 0,
-                    humidity = cur.humidity,
-                    pressureMb = cur.pressureMb,
-                    rsoLevel = alertStatus.level,
-                    rsoUpcoming = alertStatus.isUpcoming,
-                    rsoTitle = alertStatus.title,
-                    bestRunWindow = bestWin,
-                    weeklyKm = prefs.lastWeeklyKm,
-                    weeklyRunsCount = prefs.lastWeeklyRunsCount
-                )
-            } else {
-                runCatching { MeteoBackgroundScheduler.triggerImmediateCheck(context) }
-            }
-        }
+        runCatching { MeteoBackgroundScheduler.triggerImmediateCheck(context) }
         MeteoWidgetUpdater.updateAllWidgets(context)
     }
 }
@@ -499,70 +405,72 @@ class MeteoWeatherWidget : GlanceAppWidget() {
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val prefsRepo = PreferencesRepository(context)
-        val initialPrefs = prefsRepo.preferencesFlow.first()
+        val prefs = prefsRepo.preferencesFlow.first()
+
+        val city = prefs.lastCity.ifBlank { "Warszawa" }
+        val temp = prefs.lastWeatherTempC.roundToInt()
+        val feels = prefs.lastWeatherFeelsLikeC.roundToInt()
+        val cachedWeather = WeatherCacheStore.readWeather(context)
+            ?.takeIf { WeatherCacheStore.matchesTarget(it, prefs.weatherProvider, prefs.lastCity, prefs.lastCoords) }
+            ?.weather
+        val condCode = prefs.lastWeatherCondCode
+        val isDay = if (cachedWeather != null) {
+            !RunnerMath.resolveIsNightByAstro(cachedWeather, System.currentTimeMillis())
+        } else {
+            prefs.lastWeatherIsDay
+        }
+        val condText = RunnerMath.translateWeatherCondition(
+            condCode,
+            isDay,
+            prefs.lastWeatherCondText.ifBlank { "Słonecznie" }
+        )
+        val windKph = prefs.lastWeatherWindKph.roundToInt()
+        val precipMm = prefs.lastWeatherPrecipMm
+        val precipChance = prefs.lastWeatherPrecipChance
+        val precipStr = if (precipMm > 0.0) {
+            String.format(Locale.US, "%.1f", precipMm).replace('.', ',') + " mm"
+        } else {
+            "$precipChance%"
+        }
+        val humidity = prefs.lastWeatherHumidity
+        val pressure = prefs.lastWeatherPressureMb.roundToInt()
+        val bestWindow = prefs.lastBestRunWindow.ifBlank { "17:00 – 19:00" }
+        val rsoLevel = prefs.lastWeatherRsoLevel
+        val rsoUpcoming = prefs.lastWeatherRsoUpcoming
+        val rsoTitle = prefs.lastWeatherRsoTitle.ifBlank { "Alert" }
+
+        val opacityPercent = prefs.widgetOpacityPercent.coerceIn(0, 100)
+        val bgDrawableRes = WidgetBackgroundMapper.drawableForOpacity(opacityPercent)
+
+        val weatherIconRes = WidgetIconMapper.mapConditionToGlanceIcon(condCode, isDay, condText)
+        val rsoDotColor = WidgetAlertHelper.dotColorForLevel(rsoLevel)
+        val rsoBadge = WidgetAlertHelper.formatBadge(rsoLevel, rsoUpcoming)
+        val rsoSummaryLine = if (rsoLevel == 0) {
+            "Brak aktywnych alertów"
+        } else {
+            "$rsoBadge · $rsoTitle"
+        }
+        val upcomingHours = WidgetHourlyHelper.extractUpcomingHours(
+            weather = cachedWeather,
+            nowMs = System.currentTimeMillis(),
+            maxHours = 5
+        )
+
+        // Ikony w tym samym stylu co w aplikacji (ustawienie „zestaw ikon”).
+        val iconMode = prefs.iconMode
+        val iconCdnUrl = cachedWeather?.current?.condition?.icon.orEmpty()
+        val (weatherIconBitmap, upcomingHoursWithIcons) = coroutineScope {
+            val mainDeferred = async {
+                loadWeatherIconBitmap(context, iconMode, condCode, isDay, condText, iconCdnUrl, 160)
+            }
+            val hourDeferred = upcomingHours.map { slot ->
+                async { loadWeatherIconBitmap(context, iconMode, slot.code, slot.isDay, slot.condText, slot.cdnUrl, 72) }
+            }
+            val hourBitmaps = hourDeferred.awaitAll()
+            mainDeferred.await() to upcomingHours.mapIndexed { i, slot -> slot.copy(iconBitmap = hourBitmaps[i]) }
+        }
 
         provideContent {
-            val prefs by prefsRepo.preferencesFlow.collectAsState(initial = initialPrefs)
-            val nowMs = System.currentTimeMillis()
-            val cachedWeather = remember(
-                prefs.widgetSyncNonce,
-                prefs.lastCity,
-                prefs.lastCoords,
-                prefs.weatherProvider
-            ) {
-                WeatherCacheStore.readWeather(context)
-                    ?.takeIf { WeatherCacheStore.matchesTarget(it, prefs.weatherProvider, prefs.lastCity, prefs.lastCoords) }
-                    ?.weather
-            }
-
-            val city = prefs.lastCity.ifBlank { cachedWeather?.location?.name?.ifBlank { null } ?: "Warszawa" }
-            val temp = prefs.lastWeatherTempC.roundToInt()
-            val feels = prefs.lastWeatherFeelsLikeC.roundToInt()
-            val condCode = prefs.lastWeatherCondCode
-            val isDay = if (cachedWeather != null) {
-                !RunnerMath.resolveIsNightByAstro(cachedWeather, nowMs)
-            } else {
-                prefs.lastWeatherIsDay
-            }
-            val condText = RunnerMath.translateWeatherCondition(
-                condCode,
-                isDay,
-                prefs.lastWeatherCondText.ifBlank { "Słonecznie" }
-            )
-            val windKph = prefs.lastWeatherWindKph.roundToInt()
-            val precipMm = prefs.lastWeatherPrecipMm
-            val precipChance = prefs.lastWeatherPrecipChance
-            val precipStr = if (precipMm > 0.0) {
-                String.format(Locale.US, "%.1f", precipMm).replace('.', ',') + " mm"
-            } else {
-                "$precipChance%"
-            }
-            val humidity = prefs.lastWeatherHumidity
-            val pressure = prefs.lastWeatherPressureMb.roundToInt()
-            val bestWindow = prefs.lastBestRunWindow.ifBlank { "17:00 – 19:00" }
-            val rsoLevel = prefs.lastWeatherRsoLevel
-            val rsoUpcoming = prefs.lastWeatherRsoUpcoming
-            val rsoTitle = prefs.lastWeatherRsoTitle.ifBlank { "Alert" }
-
-            val opacityPercent = prefs.widgetOpacityPercent.coerceIn(0, 100)
-            val bgDrawableRes = WidgetBackgroundMapper.drawableForOpacity(opacityPercent)
-
-            val weatherIconRes = WidgetIconMapper.mapConditionToGlanceIcon(condCode, isDay, condText)
-            val rsoDotColor = WidgetAlertHelper.dotColorForLevel(rsoLevel)
-            val rsoBadge = WidgetAlertHelper.formatBadge(rsoLevel, rsoUpcoming)
-            val rsoSummaryLine = if (rsoLevel == 0) {
-                "Brak aktywnych alertów"
-            } else {
-                "$rsoBadge · $rsoTitle"
-            }
-            val upcomingHours = remember(cachedWeather, prefs.widgetSyncNonce) {
-                WidgetHourlyHelper.extractUpcomingHours(
-                    weather = cachedWeather,
-                    nowMs = System.currentTimeMillis(),
-                    maxHours = 5
-                )
-            }
-
             val size = LocalSize.current
             val isXl = size.height >= 225.dp
             val isTall = size.height >= 165.dp
@@ -582,7 +490,7 @@ class MeteoWeatherWidget : GlanceAppWidget() {
                     // Header: Miasto, badge, odśwież
                     Row(
                         modifier = GlanceModifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.Vertical.Top
+                        verticalAlignment = Alignment.Vertical.CenterVertically
                     ) {
                         Text(
                             text = city,
@@ -595,55 +503,32 @@ class MeteoWeatherWidget : GlanceAppWidget() {
                             modifier = GlanceModifier.defaultWeight()
                         )
                         Spacer(GlanceModifier.width(6.dp))
-                        Column(
-                            horizontalAlignment = Alignment.Horizontal.End
-                        ) {
-                            Row(verticalAlignment = Alignment.Vertical.CenterVertically) {
-                                Text(
-                                    text = "MeteoRun",
-                                    style = TextStyle(
-                                        color = COLOR_BRAND_ACCENT,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Medium
-                                    ),
-                                    maxLines = 1
-                                )
-                                Spacer(GlanceModifier.width(4.dp))
-                                Box(
-                                    modifier = GlanceModifier
-                                        .padding(2.dp)
-                                        .clickable(actionRunCallback<RefreshWidgetAction>())
-                                ) {
-                                    Image(
-                                        provider = ImageProvider(R.drawable.ic_widget_refresh),
-                                        contentDescription = "Odśwież",
-                                        modifier = GlanceModifier.size(14.dp)
-                                    )
-                                }
-                            }
-                            Spacer(GlanceModifier.height(1.dp))
-                            Row(verticalAlignment = Alignment.Vertical.CenterVertically) {
-                                Box(
-                                    modifier = GlanceModifier
-                                        .size(6.dp)
-                                        .cornerRadius(3.dp)
-                                        .background(ColorProvider(rsoDotColor, rsoDotColor))
-                                ) {}
-                                Spacer(GlanceModifier.width(4.dp))
-                                Text(
-                                    text = rsoSummaryLine,
-                                    style = TextStyle(
-                                        color = if (rsoLevel != 0) COLOR_TEXT_PRIMARY else COLOR_TEXT_MUTED,
-                                        fontSize = 10.sp,
-                                        fontWeight = if (rsoLevel != 0) FontWeight.Bold else FontWeight.Normal
-                                    ),
-                                    maxLines = 1
+                        Row(verticalAlignment = Alignment.Vertical.CenterVertically) {
+                            Text(
+                                text = "MeteoRun",
+                                style = TextStyle(
+                                    color = COLOR_BRAND_ACCENT,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium
+                                ),
+                                maxLines = 1
+                            )
+                            Spacer(GlanceModifier.width(4.dp))
+                            Box(
+                                modifier = GlanceModifier
+                                    .padding(4.dp)
+                                    .clickable(actionRunCallback<RefreshWidgetAction>())
+                            ) {
+                                Image(
+                                    provider = ImageProvider(R.drawable.ic_widget_refresh),
+                                    contentDescription = "Odśwież",
+                                    modifier = GlanceModifier.size(15.dp)
                                 )
                             }
                         }
                     }
 
-                    Spacer(GlanceModifier.height(if (isTall) 6.dp else 3.dp))
+                    Spacer(GlanceModifier.height(if (isTall) 8.dp else 4.dp))
 
                     when {
                         isTall -> {
@@ -653,7 +538,7 @@ class MeteoWeatherWidget : GlanceAppWidget() {
                                 verticalAlignment = Alignment.Vertical.CenterVertically
                             ) {
                                 Image(
-                                    provider = ImageProvider(weatherIconRes),
+                                    provider = widgetIcon(weatherIconBitmap, weatherIconRes),
                                     contentDescription = condText,
                                     modifier = GlanceModifier.size(if (isXl) 60.dp else 54.dp)
                                 )
@@ -804,9 +689,9 @@ class MeteoWeatherWidget : GlanceAppWidget() {
                                 }
                             }
 
-                            if (upcomingHours.isNotEmpty()) {
+                            if (upcomingHoursWithIcons.isNotEmpty()) {
                                 Spacer(GlanceModifier.height(if (isXl) 8.dp else 6.dp))
-                                val visibleSlots = upcomingHours.take(if (size.width >= 275.dp) 5 else 4)
+                                val visibleSlots = upcomingHoursWithIcons.take(if (size.width >= 275.dp) 5 else 4)
                                 Box(
                                     modifier = GlanceModifier
                                         .fillMaxWidth()
@@ -830,7 +715,7 @@ class MeteoWeatherWidget : GlanceAppWidget() {
                                                 )
                                                 Spacer(GlanceModifier.height(3.dp))
                                                 Image(
-                                                    provider = ImageProvider(slot.iconRes),
+                                                    provider = widgetIcon(slot.iconBitmap, slot.iconRes),
                                                     contentDescription = slot.hourLabel,
                                                     modifier = GlanceModifier.size(if (isXl) 24.dp else 21.dp)
                                                 )
@@ -860,7 +745,7 @@ class MeteoWeatherWidget : GlanceAppWidget() {
                                 }
                             }
 
-                            if (isXl || upcomingHours.isEmpty()) {
+                            if (isXl || upcomingHoursWithIcons.isEmpty()) {
                                 Spacer(GlanceModifier.height(7.dp))
                                 Box(
                                     modifier = GlanceModifier
@@ -892,7 +777,7 @@ class MeteoWeatherWidget : GlanceAppWidget() {
 
                         isWide -> {
                             // Szeroki widżet (4x2 / 5x2): Hero po lewej, prognoza 3h po prawej, poniżej wyraźny pasek 4 parametrów z ikonami
-                            val wideHours = upcomingHours.take(3)
+                            val wideHours = upcomingHoursWithIcons.take(3)
                             Row(
                                 modifier = GlanceModifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.Vertical.CenterVertically
@@ -902,7 +787,7 @@ class MeteoWeatherWidget : GlanceAppWidget() {
                                     verticalAlignment = Alignment.Vertical.CenterVertically
                                 ) {
                                     Image(
-                                        provider = ImageProvider(weatherIconRes),
+                                        provider = widgetIcon(weatherIconBitmap, weatherIconRes),
                                         contentDescription = condText,
                                         modifier = GlanceModifier.size(46.dp)
                                     )
@@ -959,7 +844,7 @@ class MeteoWeatherWidget : GlanceAppWidget() {
                                                         maxLines = 1
                                                     )
                                                     Image(
-                                                        provider = ImageProvider(slot.iconRes),
+                                                        provider = widgetIcon(slot.iconBitmap, slot.iconRes),
                                                         contentDescription = slot.hourLabel,
                                                         modifier = GlanceModifier.size(19.dp)
                                                     )
@@ -1097,7 +982,7 @@ class MeteoWeatherWidget : GlanceAppWidget() {
                                 verticalAlignment = Alignment.Vertical.CenterVertically
                             ) {
                                 Image(
-                                    provider = ImageProvider(weatherIconRes),
+                                    provider = widgetIcon(weatherIconBitmap, weatherIconRes),
                                     contentDescription = condText,
                                     modifier = GlanceModifier.size(44.dp)
                                 )
@@ -1193,6 +1078,29 @@ class MeteoWeatherWidget : GlanceAppWidget() {
                     }
 
                     Spacer(GlanceModifier.defaultWeight())
+
+                    // Dolny pasek RSO / Ostrzeżeń (zawsze w 1 linii)
+                    Row(
+                        modifier = GlanceModifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.Vertical.CenterVertically
+                    ) {
+                        Box(
+                            modifier = GlanceModifier
+                                .size(9.dp)
+                                .cornerRadius(5.dp)
+                                .background(ColorProvider(rsoDotColor, rsoDotColor))
+                        ) {}
+                        Spacer(GlanceModifier.width(6.dp))
+                        Text(
+                            text = rsoSummaryLine,
+                            style = TextStyle(
+                                color = if (rsoLevel != 0) COLOR_TEXT_PRIMARY else COLOR_TEXT_MUTED,
+                                fontSize = if (isTall) 12.sp else 11.5.sp,
+                                fontWeight = if (rsoLevel != 0) FontWeight.Bold else FontWeight.Normal
+                            ),
+                            maxLines = 1
+                        )
+                    }
                 }
             }
         }
@@ -1237,28 +1145,27 @@ class MeteoRunnerWidget : GlanceAppWidget() {
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val prefsRepo = PreferencesRepository(context)
-        val initialPrefs = prefsRepo.preferencesFlow.first()
+        val prefs = prefsRepo.preferencesFlow.first()
+
+        val bestWindow = prefs.lastBestRunWindow.ifBlank { "17:00 – 19:00 (optymalne warunki)" }
+        val temp = prefs.lastWeatherTempC.roundToInt()
+        val wind = prefs.lastWeatherWindKph.roundToInt()
+        val condText = RunnerMath.translateWeatherCondition(
+            prefs.lastWeatherCondCode,
+            prefs.lastWeatherIsDay,
+            prefs.lastWeatherCondText.ifBlank { "Słonecznie" }
+        )
+        val weeklyKm = String.format(Locale.US, "%.1f", prefs.lastWeeklyKm).replace('.', ',')
+        val weeklyRuns = prefs.lastWeeklyRunsCount
+        val rsoLevel = prefs.lastWeatherRsoLevel
+        val rsoUpcoming = prefs.lastWeatherRsoUpcoming
+        val rsoDotColor = WidgetAlertHelper.dotColorForLevel(rsoLevel)
+        val rsoBadge = WidgetAlertHelper.formatBadge(rsoLevel, rsoUpcoming)
+
+        val opacityPercent = prefs.widgetOpacityPercent.coerceIn(0, 100)
+        val bgDrawableRes = WidgetBackgroundMapper.drawableForOpacity(opacityPercent)
 
         provideContent {
-            val prefs by prefsRepo.preferencesFlow.collectAsState(initial = initialPrefs)
-            val bestWindow = prefs.lastBestRunWindow.ifBlank { "17:00 – 19:00 (optymalne warunki)" }
-            val temp = prefs.lastWeatherTempC.roundToInt()
-            val wind = prefs.lastWeatherWindKph.roundToInt()
-            val condText = RunnerMath.translateWeatherCondition(
-                prefs.lastWeatherCondCode,
-                prefs.lastWeatherIsDay,
-                prefs.lastWeatherCondText.ifBlank { "Słonecznie" }
-            )
-            val weeklyKm = String.format(Locale.US, "%.1f", prefs.lastWeeklyKm).replace('.', ',')
-            val weeklyRuns = prefs.lastWeeklyRunsCount
-            val rsoLevel = prefs.lastWeatherRsoLevel
-            val rsoUpcoming = prefs.lastWeatherRsoUpcoming
-            val rsoDotColor = WidgetAlertHelper.dotColorForLevel(rsoLevel)
-            val rsoBadge = WidgetAlertHelper.formatBadge(rsoLevel, rsoUpcoming)
-
-            val opacityPercent = prefs.widgetOpacityPercent.coerceIn(0, 100)
-            val bgDrawableRes = WidgetBackgroundMapper.drawableForOpacity(opacityPercent)
-
             val size = LocalSize.current
             val isTall = size.height >= 165.dp
 
