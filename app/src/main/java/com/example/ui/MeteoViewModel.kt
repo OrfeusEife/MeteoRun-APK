@@ -588,8 +588,9 @@ class MeteoViewModel(application: Application) : AndroidViewModel(application) {
         weatherState.update { it.copy(showSuggestions = false) }
     }
 
-    fun fetchWeather(query: String, preferredDisplayName: String? = null) {
+    fun fetchWeather(query: String, preferredDisplayName: String? = null, followDevice: Boolean? = null) {
         viewModelScope.launch {
+            followDevice?.let { prefsRepo.saveFollowDeviceLocation(it) }
             weatherState.update { it.copy(loadingWeather = true, weatherError = null, showSuggestions = false) }
             try {
                 val prefs = prefsRepo.preferencesFlow.first()
@@ -664,7 +665,7 @@ class MeteoViewModel(application: Application) : AndroidViewModel(application) {
                 showSuggestions = false
             )
         }
-        fetchWeather("${item.lat},${item.lon}", preferredDisplayName = item.name)
+        fetchWeather("${item.lat},${item.lon}", preferredDisplayName = item.name, followDevice = false)
     }
 
     fun hasLocationPermission(): Boolean {
@@ -709,7 +710,7 @@ class MeteoViewModel(application: Application) : AndroidViewModel(application) {
                                 cityQuerySyncToken = it.cityQuerySyncToken + 1L
                             )
                         }
-                        fetchWeather("${loc.latitude},${loc.longitude}")
+                        fetchWeather("${loc.latitude},${loc.longitude}", followDevice = true)
                         if (interactive) showToast("Pobrano prognozę dla Twojej lokalizacji GPS.")
                     } else {
                         fallbackToIpOrDefault(interactive, "GPS niedostępny — użyto lokalizacji z sieci.")
@@ -730,6 +731,7 @@ class MeteoViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun fallbackToIpOrDefault(interactive: Boolean, reason: String?) {
         viewModelScope.launch {
+            prefsRepo.saveFollowDeviceLocation(true)
             try {
                 val prefs = prefsRepo.preferencesFlow.first()
                 val data = WeatherNetworkService.fetchForecastSmart(

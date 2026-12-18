@@ -69,6 +69,8 @@ data class UserPreferencesState(
     val orderConfig: DashboardOrderConfig = LayoutOrder.DEFAULT_ORDER_CONFIG,
     val lastCity: String = "",
     val lastCoords: String = "",
+    /** true = lokalizacja z GPS/sieci (śledzi urządzenie), false = miasto wybrane ręcznie. */
+    val followDeviceLocation: Boolean = true,
     val onboardingDone: Boolean = false,
     val notifySoundEnabled: Boolean = true,
     val notifySoundPreset: NotificationSoundPreset = NotificationSoundPreset.SYSTEM,
@@ -118,6 +120,7 @@ class PreferencesRepository(private val context: Context) {
         val ORDER_CONFIG = stringPreferencesKey("meteoOrderConfig")
         val LAST_CITY = stringPreferencesKey("meteoLastCity")
         val LAST_COORDS = stringPreferencesKey("meteoLastCoords")
+        val FOLLOW_DEVICE_LOCATION = booleanPreferencesKey("meteoFollowDeviceLocation")
         val ONBOARDING_DONE = booleanPreferencesKey("meteoOnboardingDone")
         val NOTIFY_SOUND = booleanPreferencesKey("meteoNotifySound")
         val NOTIFY_PRESET = stringPreferencesKey("meteoNotifySoundPreset")
@@ -178,6 +181,7 @@ class PreferencesRepository(private val context: Context) {
             orderConfig = LayoutOrder.normalizeOrderConfig(orderRaw),
             lastCity = prefs[Keys.LAST_CITY].orEmpty(),
             lastCoords = prefs[Keys.LAST_COORDS].orEmpty(),
+            followDeviceLocation = prefs[Keys.FOLLOW_DEVICE_LOCATION] ?: true,
             onboardingDone = prefs[Keys.ONBOARDING_DONE] ?: false,
             notifySoundEnabled = prefs[Keys.NOTIFY_SOUND] ?: true,
             notifySoundPreset = NotificationSoundPreset.fromWire(prefs[Keys.NOTIFY_PRESET]),
@@ -263,6 +267,10 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun saveOrderConfig(config: DashboardOrderConfig) {
         context.meteoDataStore.edit { it[Keys.ORDER_CONFIG] = orderAdapter.toJson(config) }
+    }
+
+    suspend fun saveFollowDeviceLocation(follow: Boolean) {
+        context.meteoDataStore.edit { it[Keys.FOLLOW_DEVICE_LOCATION] = follow }
     }
 
     suspend fun saveLastCity(city: String) {

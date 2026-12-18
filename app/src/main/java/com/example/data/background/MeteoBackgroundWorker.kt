@@ -179,7 +179,6 @@ class MeteoBackgroundWorker(
     params: WorkerParameters
 ) : CoroutineWorker(appContext, params) {
 
-    @SuppressLint("MissingPermission")
     private fun isSamePlace(query: String, coords: String): Boolean {
         fun parse(s: String): Pair<Double, Double>? {
             val p = s.split(",").mapNotNull { it.trim().toDoubleOrNull() }
@@ -190,7 +189,16 @@ class MeteoBackgroundWorker(
         return kotlin.math.abs(a.first - c.first) < 0.1 && kotlin.math.abs(a.second - c.second) < 0.1
     }
 
-    private suspend fun resolveBestLocationQuery(fallbackCoords: String, fallbackCity: String): String {
+    @SuppressLint("MissingPermission")
+    private suspend fun resolveBestLocationQuery(
+        fallbackCoords: String,
+        fallbackCity: String,
+        followDevice: Boolean
+    ): String {
+        // Miasto wybrane ręcznie: nie nadpisuj go lokalizacją GPS.
+        if (!followDevice) {
+            return fallbackCoords.ifBlank { fallbackCity.ifBlank { "auto:ip" } }
+        }
         val hasCoarse = ContextCompat.checkSelfPermission(
             applicationContext,
             Manifest.permission.ACCESS_COARSE_LOCATION
@@ -247,7 +255,7 @@ class MeteoBackgroundWorker(
         }
 
         return try {
-            val query = resolveBestLocationQuery(prefs.lastCoords, prefs.lastCity)
+            val query = resolveBestLocationQuery(prefs.lastCoords, prefs.lastCity, prefs.followDeviceLocation)
             // Gdy nie uda się ustalić nazwy miejscowości (np. brak odpowiedzi geokodera),
             // zachowaj dotychczasową nazwę, jeśli to wciąż to samo miejsce.
             val keepName = prefs.lastCity.takeIf {
