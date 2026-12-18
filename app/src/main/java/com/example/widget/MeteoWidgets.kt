@@ -4,6 +4,11 @@ import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import com.example.data.local.UserPreferencesState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
@@ -397,16 +402,28 @@ private val COLOR_TEXT_TELEMETRY = ColorProvider(Color(0xFFCBD5E1), Color(0xFFCB
 private val COLOR_BRAND_ACCENT = ColorProvider(Color(0xFF38BDF8), Color(0xFF38BDF8))
 private val COLOR_PILL_BG = ColorProvider(Color(0x401E293B), Color(0x401E293B))
 
-class MeteoWeatherWidget : GlanceAppWidget() {
+private data class WeatherWidgetData(
+    val city: String,
+    val temp: Int,
+    val feels: Int,
+    val condText: String,
+    val windKph: Int,
+    val precipStr: String,
+    val humidity: Int,
+    val pressure: Int,
+    val rsoLevel: Int,
+    val rsoUpcoming: Boolean,
+    val rsoTitle: String,
+    val bgDrawableRes: Int,
+    val weatherIconRes: Int,
+    val weatherIconBitmap: Bitmap?,
+    val rsoDotColor: Color,
+    val rsoBadge: String,
+    val rsoSummaryLine: String,
+    val upcomingHoursWithIcons: List<WidgetHourlySlot>
+)
 
-    override val sizeMode: SizeMode = SizeMode.Responsive(
-        setOf(WIDGET_SIZE_COMPACT, WIDGET_SIZE_WIDE, WIDGET_SIZE_TALL, WIDGET_SIZE_XL)
-    )
-
-    override suspend fun provideGlance(context: Context, id: GlanceId) {
-        val prefsRepo = PreferencesRepository(context)
-        val prefs = prefsRepo.preferencesFlow.first()
-
+private suspend fun loadWeatherWidgetData(context: Context, prefs: UserPreferencesState): WeatherWidgetData {
         val city = prefs.lastCity.ifBlank { "Warszawa" }
         val temp = prefs.lastWeatherTempC.roundToInt()
         val feels = prefs.lastWeatherFeelsLikeC.roundToInt()
@@ -469,7 +486,33 @@ class MeteoWeatherWidget : GlanceAppWidget() {
             mainDeferred.await() to upcomingHours.mapIndexed { i, slot -> slot.copy(iconBitmap = hourBitmaps[i]) }
         }
 
+    return WeatherWidgetData(
+        city = city, temp = temp, feels = feels, condText = condText, windKph = windKph,
+        precipStr = precipStr, humidity = humidity, pressure = pressure,
+        rsoLevel = rsoLevel, rsoUpcoming = rsoUpcoming, rsoTitle = rsoTitle,
+        bgDrawableRes = bgDrawableRes, weatherIconRes = weatherIconRes,
+        weatherIconBitmap = weatherIconBitmap, rsoDotColor = rsoDotColor, rsoBadge = rsoBadge,
+        rsoSummaryLine = rsoSummaryLine, upcomingHoursWithIcons = upcomingHoursWithIcons
+    )
+}
+
+class MeteoWeatherWidget : GlanceAppWidget() {
+
+    override val sizeMode: SizeMode = SizeMode.Responsive(
+        setOf(WIDGET_SIZE_COMPACT, WIDGET_SIZE_WIDE, WIDGET_SIZE_TALL, WIDGET_SIZE_XL)
+    )
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    override suspend fun provideGlance(context: Context, id: GlanceId) {
+        // Dane są czytane na bieżąco wewnątrz zawartości widgetu, więc zmiana lokalizacji
+        // odświeża widget od razu, także gdy poprzednia sesja Glance jeszcze działa.
+        val prefsRepo = PreferencesRepository(context)
+        val initial = loadWeatherWidgetData(context, prefsRepo.preferencesFlow.first())
+        val dataFlow = prefsRepo.preferencesFlow.mapLatest { loadWeatherWidgetData(context, it) }
+
         provideContent {
+            val data by dataFlow.collectAsState(initial)
+            with(data) {
             val size = LocalSize.current
             val isXl = size.height >= 225.dp
             val isTall = size.height >= 165.dp
@@ -1066,6 +1109,7 @@ class MeteoWeatherWidget : GlanceAppWidget() {
                     }
                 }
             }
+            }
         }
     }
 }
@@ -1100,16 +1144,20 @@ class MeteoWeatherWidgetReceiver : GlanceAppWidgetReceiver() {
     }
 }
 
-class MeteoRunnerWidget : GlanceAppWidget() {
+private data class RunnerWidgetData(
+    val bestWindow: String,
+    val temp: Int,
+    val wind: Int,
+    val condText: String,
+    val weeklyKm: String,
+    val weeklyRuns: Int,
+    val rsoLevel: Int,
+    val rsoDotColor: Color,
+    val rsoBadge: String,
+    val bgDrawableRes: Int
+)
 
-    override val sizeMode: SizeMode = SizeMode.Responsive(
-        setOf(WIDGET_SIZE_COMPACT, WIDGET_SIZE_WIDE, WIDGET_SIZE_TALL)
-    )
-
-    override suspend fun provideGlance(context: Context, id: GlanceId) {
-        val prefsRepo = PreferencesRepository(context)
-        val prefs = prefsRepo.preferencesFlow.first()
-
+private fun loadRunnerWidgetData(prefs: UserPreferencesState): RunnerWidgetData {
         val bestWindow = prefs.lastBestRunWindow.ifBlank { "17:00 – 19:00 (optymalne warunki)" }
         val temp = prefs.lastWeatherTempC.roundToInt()
         val wind = prefs.lastWeatherWindKph.roundToInt()
@@ -1128,7 +1176,28 @@ class MeteoRunnerWidget : GlanceAppWidget() {
         val opacityPercent = prefs.widgetOpacityPercent.coerceIn(0, 100)
         val bgDrawableRes = WidgetBackgroundMapper.drawableForOpacity(opacityPercent)
 
+    return RunnerWidgetData(
+        bestWindow = bestWindow, temp = temp, wind = wind, condText = condText,
+        weeklyKm = weeklyKm, weeklyRuns = weeklyRuns, rsoLevel = rsoLevel,
+        rsoDotColor = rsoDotColor, rsoBadge = rsoBadge, bgDrawableRes = bgDrawableRes
+    )
+}
+
+class MeteoRunnerWidget : GlanceAppWidget() {
+
+    override val sizeMode: SizeMode = SizeMode.Responsive(
+        setOf(WIDGET_SIZE_COMPACT, WIDGET_SIZE_WIDE, WIDGET_SIZE_TALL)
+    )
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    override suspend fun provideGlance(context: Context, id: GlanceId) {
+        val prefsRepo = PreferencesRepository(context)
+        val initial = loadRunnerWidgetData(prefsRepo.preferencesFlow.first())
+        val dataFlow = prefsRepo.preferencesFlow.mapLatest { loadRunnerWidgetData(it) }
+
         provideContent {
+            val data by dataFlow.collectAsState(initial)
+            with(data) {
             val size = LocalSize.current
             val isTall = size.height >= 165.dp
 
@@ -1266,6 +1335,7 @@ class MeteoRunnerWidget : GlanceAppWidget() {
                         }
                     }
                 }
+            }
             }
         }
     }

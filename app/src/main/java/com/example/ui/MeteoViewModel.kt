@@ -179,7 +179,35 @@ class MeteoViewModel(application: Application) : AndroidViewModel(application) {
     private val repo = MeteoLocalRepository(db)
     private val prefsRepo = PreferencesRepository(appContext)
 
-    private val weatherState = MutableStateFlow(WeatherTransientState())
+    private val weatherState = MutableStateFlow(initialWeatherState())
+
+    /**
+     * Stan startowy z pamięci podręcznej na dysku. Dzięki temu po powrocie do aplikacji
+     * (także gdy system zamknął jej proces w tle) od razu widać ostatnią pogodę i ostrzeżenia,
+     * zamiast pustego ekranu do czasu wczytania danych.
+     */
+    private fun initialWeatherState(): WeatherTransientState {
+        val now = System.currentTimeMillis()
+        val cachedWeather = runCatching { WeatherCacheStore.readWeather(appContext) }.getOrNull()
+        val cachedRso = runCatching { WeatherCacheStore.readRso(appContext) }.getOrNull()
+        return WeatherTransientState(
+            weather = cachedWeather?.weather,
+            stormTelemetry = cachedWeather?.stormTelemetry,
+            providerNotice = cachedWeather?.weather?.providerNotice,
+            rsoState = if (cachedRso != null) {
+                RegionalWarningsState(
+                    alerts = RsoService.resolveRegionalAlerts(cachedRso.alerts, now),
+                    rsoLoaded = cachedRso.rsoLoaded,
+                    imgwLoaded = cachedRso.imgwLoaded,
+                    loading = false,
+                    error = null
+                )
+            } else {
+                RegionalWarningsState()
+            },
+            nowTick = now
+        )
+    }
     private val overlayState = MutableStateFlow(UiOverlayState())
 
     private var suggestionJob: Job? = null

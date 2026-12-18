@@ -128,7 +128,8 @@ fun WeatherSection(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                if (loading) {
+                // Bez błędu i bez danych to po prostu start aplikacji: pokaż ładowanie, nie komunikat o błędzie.
+                if (loading || error == null) {
                     CircularProgressIndicator(color = palette.accent)
                     Text(
                         text = "Pobieranie prognozy pogody…",
