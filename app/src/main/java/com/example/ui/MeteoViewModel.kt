@@ -150,7 +150,9 @@ data class UiOverlayState(
     val scrollToTopToken: Long = 0L,
     val focusedAlertKey: String? = null,
     val focusedAlertTitle: String? = null,
-    val focusedAlertToken: Long = 0L
+    val focusedAlertToken: Long = 0L,
+    val forecastNoticeTitle: String? = null,
+    val forecastNoticeMessage: String? = null
 )
 
 data class MeteoUiState(
@@ -533,7 +535,9 @@ class MeteoViewModel(application: Application) : AndroidViewModel(application) {
                 openTabWire = candidate.targetTab.wire,
                 soundEnabled = prefs.notifySoundEnabled,
                 alertKey = candidate.alertKey,
-                alertTitle = candidate.alertTitle
+                alertTitle = candidate.alertTitle,
+                noticeTitle = candidate.noticeTitle,
+                noticeMessage = candidate.noticeMessage
             )
             viewModelScope.launch {
                 prefsRepo.saveLastPushRecord(candidate.signature, now)
@@ -861,8 +865,21 @@ class MeteoViewModel(application: Application) : AndroidViewModel(application) {
         tabWire: String?,
         scrollTop: Boolean,
         alertKey: String?,
-        alertTitle: String?
+        alertTitle: String?,
+        noticeTitle: String? = null,
+        noticeMessage: String? = null
     ) {
+        if (!noticeTitle.isNullOrBlank()) {
+            overlayState.update { cur ->
+                cur.copy(
+                    activeTab = MobileTabId.WEATHER,
+                    forecastNoticeTitle = noticeTitle,
+                    forecastNoticeMessage = noticeMessage.orEmpty(),
+                    scrollToTopToken = cur.scrollToTopToken + 1L
+                )
+            }
+            return
+        }
         val hasAlertTarget = !alertKey.isNullOrBlank() || !alertTitle.isNullOrBlank()
         overlayState.update { cur ->
             val nextTab = when {
@@ -890,8 +907,22 @@ class MeteoViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun dismissForecastNotice() {
+        overlayState.update { it.copy(forecastNoticeTitle = null, forecastNoticeMessage = null) }
+    }
+
     fun openNotificationTarget(item: AppNotification) {
         markNotificationRead(item.id)
+        if (item.title.startsWith("Prognoza:")) {
+            overlayState.update {
+                it.copy(
+                    activeTab = MobileTabId.WEATHER,
+                    forecastNoticeTitle = item.title,
+                    forecastNoticeMessage = item.message
+                )
+            }
+            return
+        }
         if (item.category == NotificationCategory.ALERT) {
             overlayState.update { cur ->
                 cur.copy(

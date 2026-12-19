@@ -63,7 +63,9 @@ data class BackgroundPushCandidate(
     val urgent: Boolean,
     val targetTab: MobileTabId,
     val alertKey: String? = null,
-    val alertTitle: String? = null
+    val alertTitle: String? = null,
+    val noticeTitle: String? = null,
+    val noticeMessage: String? = null
 )
 
 object MeteoBackgroundEvaluator {
@@ -164,7 +166,9 @@ object MeteoBackgroundEvaluator {
                 message = "Model prognozy: około $hh opad $mmStr mm/h (${weather.current.tempC.roundToInt()}°C). To nie jest ostrzeżenie IMGW.",
                 severity = NotificationSeverity.WARN,
                 urgent = false,
-                targetTab = MobileTabId.WEATHER
+                targetTab = MobileTabId.WEATHER,
+                noticeTitle = "Prognoza: silny opad · $city",
+                noticeMessage = "Model prognozy przewiduje około $hh opad $mmStr mm/h (${weather.current.tempC.roundToInt()}°C). Sprawdź prognozę godzinową i zdecyduj, czy przełożyć bieg." + "\n\nTo informacja wyliczona przez aplikację z modelu prognozy pogody, a nie oficjalne ostrzeżenie. Oficjalne komunikaty IMGW i RSO znajdziesz w zakładce Alerty."
             )
         }
 
@@ -178,7 +182,9 @@ object MeteoBackgroundEvaluator {
                 message = "Model prognozy: porywy do $gust km/h około $hh. To nie jest ostrzeżenie IMGW ani RSO.",
                 severity = NotificationSeverity.WARN,
                 urgent = false,
-                targetTab = MobileTabId.WEATHER
+                targetTab = MobileTabId.WEATHER,
+                noticeTitle = "Prognoza: silny wiatr · $city",
+                noticeMessage = "Model prognozy przewiduje porywy do $gust km/h około $hh. Przy takim wietrze zachowaj ostrożność na trasie, zwłaszcza w otwartym terenie i w lesie." + "\n\nTo informacja wyliczona przez aplikację z modelu prognozy pogody, a nie oficjalne ostrzeżenie. Oficjalne komunikaty IMGW i RSO znajdziesz w zakładce Alerty."
             )
         }
 
@@ -422,7 +428,9 @@ class MeteoBackgroundWorker(
                             openTabWire = candidate.targetTab.wire,
                             soundEnabled = prefs.notifySoundEnabled,
                             alertKey = candidate.alertKey,
-                            alertTitle = candidate.alertTitle
+                            alertTitle = candidate.alertTitle,
+                            noticeTitle = candidate.noticeTitle,
+                            noticeMessage = candidate.noticeMessage
                         )
                         prefsRepo.saveLastPushRecord(candidate.signature, now)
                     }

@@ -40,6 +40,8 @@ object MeteoSystemNotifier {
     const val EXTRA_SCROLL_TOP = "extra_scroll_top"
     const val EXTRA_OPEN_ALERT_KEY = "extra_open_alert_key"
     const val EXTRA_OPEN_ALERT_TITLE = "extra_open_alert_title"
+    const val EXTRA_NOTICE_TITLE = "extra_notice_title"
+    const val EXTRA_NOTICE_MESSAGE = "extra_notice_message"
 
     fun hasNotificationPermission(context: Context): Boolean {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -185,7 +187,9 @@ object MeteoSystemNotifier {
         context: Context,
         openTabWire: String? = null,
         alertKey: String? = null,
-        alertTitle: String? = null
+        alertTitle: String? = null,
+        noticeTitle: String? = null,
+        noticeMessage: String? = null
     ): PendingIntent {
         val hasAlertTarget = !alertKey.isNullOrBlank() || !alertTitle.isNullOrBlank()
         val intent = Intent(context, MainActivity::class.java).apply {
@@ -201,8 +205,12 @@ object MeteoSystemNotifier {
             if (!alertTitle.isNullOrBlank()) {
                 putExtra(EXTRA_OPEN_ALERT_TITLE, alertTitle)
             }
+            if (!noticeTitle.isNullOrBlank()) {
+                putExtra(EXTRA_NOTICE_TITLE, noticeTitle)
+                putExtra(EXTRA_NOTICE_MESSAGE, noticeMessage.orEmpty())
+            }
         }
-        val reqCode = "${openTabWire.orEmpty()}:${alertKey.orEmpty()}:${alertTitle.orEmpty()}".hashCode()
+        val reqCode = "${openTabWire.orEmpty()}:${alertKey.orEmpty()}:${alertTitle.orEmpty()}:${noticeTitle.orEmpty()}".hashCode()
         return PendingIntent.getActivity(
             context,
             reqCode,
@@ -293,7 +301,9 @@ object MeteoSystemNotifier {
         openTabWire: String? = "warnings",
         soundEnabled: Boolean = true,
         alertKey: String? = null,
-        alertTitle: String? = null
+        alertTitle: String? = null,
+        noticeTitle: String? = null,
+        noticeMessage: String? = null
     ) {
         if (!hasNotificationPermission(context)) return
         ensureChannels(context)
@@ -309,7 +319,7 @@ object MeteoSystemNotifier {
             .setSilent(!soundEnabled)
             .setPriority(if (urgent) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
             .setCategory(if (urgent) NotificationCompat.CATEGORY_ALARM else NotificationCompat.CATEGORY_RECOMMENDATION)
-            .setContentIntent(buildMainPendingIntent(context, openTabWire, alertKey, alertTitle))
+            .setContentIntent(buildMainPendingIntent(context, openTabWire, alertKey, alertTitle, noticeTitle, noticeMessage))
 
         runCatching {
             NotificationManagerCompat.from(context).notify(notificationId, builder.build())

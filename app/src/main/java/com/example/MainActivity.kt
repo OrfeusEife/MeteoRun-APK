@@ -74,6 +74,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
@@ -140,6 +141,8 @@ private data class PendingExternalNav(
     val scrollTop: Boolean,
     val alertKey: String?,
     val alertTitle: String?,
+    val noticeTitle: String? = null,
+    val noticeMessage: String? = null,
     val nonce: Long = System.nanoTime()
 )
 
@@ -153,14 +156,18 @@ class MainActivity : ComponentActivity() {
         val scrollTop = intent.getBooleanExtra(MeteoSystemNotifier.EXTRA_SCROLL_TOP, false)
         val alertKey = intent.getStringExtra(MeteoSystemNotifier.EXTRA_OPEN_ALERT_KEY)
         val alertTitle = intent.getStringExtra(MeteoSystemNotifier.EXTRA_OPEN_ALERT_TITLE)
-        if (tabWire.isNullOrBlank() && !scrollTop && alertKey.isNullOrBlank() && alertTitle.isNullOrBlank()) {
+        val noticeTitle = intent.getStringExtra(MeteoSystemNotifier.EXTRA_NOTICE_TITLE)
+        val noticeMessage = intent.getStringExtra(MeteoSystemNotifier.EXTRA_NOTICE_MESSAGE)
+        if (tabWire.isNullOrBlank() && !scrollTop && alertKey.isNullOrBlank() && alertTitle.isNullOrBlank() && noticeTitle.isNullOrBlank()) {
             return null
         }
         return PendingExternalNav(
             tabWire = tabWire,
             scrollTop = scrollTop,
             alertKey = alertKey,
-            alertTitle = alertTitle
+            alertTitle = alertTitle,
+            noticeTitle = noticeTitle,
+            noticeMessage = noticeMessage
         )
     }
 
@@ -178,7 +185,9 @@ class MainActivity : ComponentActivity() {
                     tabWire = nav.tabWire,
                     scrollTop = nav.scrollTop,
                     alertKey = nav.alertKey,
-                    alertTitle = nav.alertTitle
+                    alertTitle = nav.alertTitle,
+                    noticeTitle = nav.noticeTitle,
+                    noticeMessage = nav.noticeMessage
                 )
                 pendingExternalNav.value = null
             }
@@ -589,6 +598,24 @@ fun MeteoRunApp(
                         ToastBanner(message = msg)
                     }
                 }
+            }
+
+            // Okno z komunikatem po kliknięciu w powiadomienie z prognozy
+            overlay.forecastNoticeTitle?.let { noticeTitle ->
+                AlertDialog(
+                    onDismissRequest = { viewModel.dismissForecastNotice() },
+                    title = { Text(noticeTitle) },
+                    text = { Text(overlay.forecastNoticeMessage.orEmpty()) },
+                    confirmButton = {
+                        TextButton(onClick = { viewModel.dismissForecastNotice() }) { Text("Zamknij") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = {
+                            viewModel.dismissForecastNotice()
+                            viewModel.selectTab(MobileTabId.WEATHER)
+                        }) { Text("Pokaż prognozę") }
+                    }
+                )
             }
 
             // Overlays / Drawers / Modals
