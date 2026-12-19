@@ -914,6 +914,22 @@ private fun RouteMapTelemetrySection(
     var zoomDelta by remember { mutableIntStateOf(0) }
     var panOffset by remember { mutableStateOf(Offset.Zero) }
 
+    // Wybór mapy: zapamiętywany na telefonie (osm | cyclosm | topo | custom)
+    val mapContext = LocalContext.current
+    val mapPrefs = remember { mapContext.getSharedPreferences("meteorun_map", android.content.Context.MODE_PRIVATE) }
+    var mapSource by remember { mutableStateOf(mapPrefs.getString("source", "osm") ?: "osm") }
+    var customUrl by remember { mutableStateOf(mapPrefs.getString("custom_url", "").orEmpty()) }
+    var customDialogOpen by remember { mutableStateOf(false) }
+    fun isValidTileUrl(u: String) =
+        u.startsWith("https://") && u.contains("{z}") && u.contains("{x}") && u.contains("{y}")
+    val activeSource = if (mapSource == "custom" && !isValidTileUrl(customUrl)) "osm" else mapSource
+    val mapAttribution = when (activeSource) {
+        "cyclosm" -> "© OpenStreetMap · CyclOSM"
+        "topo" -> "© OpenStreetMap · SRTM · OpenTopoMap (CC-BY-SA)"
+        "custom" -> "Mapa: własne źródło"
+        else -> "© OpenStreetMap"
+    }
+
     val hasHr = remember(track) { track.any { it.hr != null } }
     val hasEle = remember(track) { track.any { it.ele != null } }
 
@@ -964,6 +980,44 @@ private fun RouteMapTelemetrySection(
         bestPt
     }
 
+    if (customDialogOpen) {
+        var draft by remember { mutableStateOf(customUrl) }
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { customDialogOpen = false },
+            title = { Text("Własna mapa (kafelki)") },
+            text = {
+                Column {
+                    Text(
+                        "Wklej adres kafelków z {z}, {x} i {y}, np. https://serwer/{z}/{x}/{y}.png. " +
+                            "Klucz API wpisany w adresie zapisze się tylko na tym telefonie.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = draft,
+                        onValueChange = { draft = it },
+                        singleLine = true,
+                        isError = draft.isNotBlank() && !isValidTileUrl(draft.trim()),
+                        label = { Text("Adres kafelków") }
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = isValidTileUrl(draft.trim()),
+                    onClick = {
+                        val d = draft.trim()
+                        customUrl = d
+                        mapSource = "custom"
+                        mapPrefs.edit().putString("custom_url", d).putString("source", "custom").apply()
+                        customDialogOpen = false
+                    }
+                ) { Text("Zapisz") }
+            },
+            dismissButton = { TextButton(onClick = { customDialogOpen = false }) { Text("Anuluj") } }
+        )
+    }
+
     MeteoSubcard(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -980,6 +1034,17 @@ private fun RouteMapTelemetrySection(
                 if (hasHr) SmallTogglePill("Wg HR", colorMode == "hr") { colorMode = "hr" }
                 if (hasEle) SmallTogglePill("Wg wys.", colorMode == "ele") { colorMode = "ele" }
             }
+        }
+
+        Spacer(Modifier.height(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            listOf("osm" to "OSM", "cyclosm" to "Rower", "topo" to "Topo").forEach { (id, label) ->
+                SmallTogglePill(label, activeSource == id) {
+                    mapSource = id
+                    mapPrefs.edit().putString("source", id).apply()
+                }
+            }
+            SmallTogglePill("Własna", activeSource == "custom") { customDialogOpen = true }
         }
 
         Spacer(Modifier.height(8.dp))
@@ -1049,7 +1114,16 @@ private fun RouteMapTelemetrySection(
                     if (ty < 0 || ty >= maxTile) continue
                     val normX = ((tx % maxTile) + maxTile) % maxTile
                     val pos = worldToScreen(tx * 256.0, ty * 256.0)
-                    val url = "https://tile.openstreetmap.org/$effZoom/$normX/$ty.png"
+                    val url = when (activeSource) {
+                        "cyclosm" -> "https://a.tile-cyclosm.openstreetmap.fr/cyclosm/$effZoom/$normX/$ty.png"
+                        "topo" -> "https://a.tile.opentopomap.org/$effZoom/$normX/$ty.png"
+                        "custom" -> customUrl
+                            .replace("{s}", "a")
+                            .replace("{z}", effZoom.toString())
+                            .replace("{x}", normX.toString())
+                            .replace("{y}", ty.toString())
+                        else -> "https://tile.openstreetmap.org/$effZoom/$normX/$ty.png"
+                    }
                     AsyncImage(
                         model = ImageRequest.Builder(LocalContext.current)
                             .data(url)
@@ -1162,7 +1236,7 @@ private fun RouteMapTelemetrySection(
                 shape = RoundedCornerShape(8.dp)
             ) {
                 Text(
-                    text = "● Start  ● Meta  © OpenStreetMap",
+                    text = "● Start  ● Meta  $mapAttribution",
                     style = MaterialTheme.typography.labelSmall,
                     color = palette.textSecondary,
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
