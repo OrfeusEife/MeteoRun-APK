@@ -180,7 +180,8 @@ fun WarningsSection(
         // Security / RCB alerts card (strictly active powiat/province in Poland)
         if (isPoland && activeProvince != null) {
             SecurityAlertsCard(
-                alerts = rsoState.alerts,
+                // komunikaty bezpieczeństwa / RCB trafiają do „notices”, więc łączymy obie listy
+                alerts = rsoState.alerts + rsoState.notices,
                 activeProvince = activeProvince,
                 location = loc,
                 nowTick = nowTick,
@@ -246,6 +247,14 @@ fun WarningsSection(
                 notices = rsoState.notices,
                 activeProvince = activeProvince,
                 location = loc,
+                nowTick = nowTick
+            )
+        }
+
+        // Wszystkie komunikaty RSO w kraju (niezależnie od lokalizacji i kategorii)
+        if (isPoland) {
+            AllRsoNoticesCard(
+                items = rsoState.notices + rsoState.alerts.filter { it.source == "RSO" },
                 nowTick = nowTick
             )
         }

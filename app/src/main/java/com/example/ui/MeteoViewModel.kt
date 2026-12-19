@@ -199,6 +199,7 @@ class MeteoViewModel(application: Application) : AndroidViewModel(application) {
             rsoState = if (cachedRso != null) {
                 RegionalWarningsState(
                     alerts = RsoService.resolveRegionalAlerts(cachedRso.alerts, now),
+                    notices = cachedRso.notices,
                     rsoLoaded = cachedRso.rsoLoaded,
                     imgwLoaded = cachedRso.imgwLoaded,
                     loading = false,
@@ -308,7 +309,8 @@ class MeteoViewModel(application: Application) : AndroidViewModel(application) {
                         it.copy(
                             rsoState = RegionalWarningsState(
                                 alerts = RsoService.resolveRegionalAlerts(cachedRso.alerts, now),
-                                rsoLoaded = cachedRso.rsoLoaded,
+                                notices = cachedRso.notices,
+                    rsoLoaded = cachedRso.rsoLoaded,
                                 imgwLoaded = cachedRso.imgwLoaded,
                                 loading = false,
                                 error = null
@@ -407,7 +409,8 @@ class MeteoViewModel(application: Application) : AndroidViewModel(application) {
                     it.copy(
                         rsoState = RegionalWarningsState(
                             alerts = RsoService.resolveRegionalAlerts(diskRso.alerts, now),
-                            rsoLoaded = diskRso.rsoLoaded,
+                            notices = diskRso.notices,
+                    rsoLoaded = diskRso.rsoLoaded,
                             imgwLoaded = diskRso.imgwLoaded,
                             loading = false,
                             error = null
@@ -512,17 +515,18 @@ class MeteoViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
-        maybeDispatchSystemAlertPush(weather, rsoAlerts, weatherState.value.stormTelemetry)
+        maybeDispatchSystemAlertPush(weather, rsoAlerts, weatherState.value.stormTelemetry, weatherState.value.rsoState.notices)
     }
 
     private fun maybeDispatchSystemAlertPush(
         weather: WeatherApiResponse,
         rsoAlerts: List<com.example.model.RegionalAlert>,
-        storm: ConvectiveStormTelemetry?
+        storm: ConvectiveStormTelemetry?,
+        rsoNotices: List<com.example.model.RegionalAlert> = emptyList()
     ) {
         val prefs = uiState.value.prefs
         if (!prefs.bgPushEnabled || !hasPostNotificationPermission()) return
-        val candidate = MeteoBackgroundEvaluator.evaluateAlertCandidate(weather, rsoAlerts, storm) ?: return
+        val candidate = MeteoBackgroundEvaluator.evaluateAlertCandidate(weather, rsoAlerts, storm, rsoNotices = rsoNotices) ?: return
         val now = System.currentTimeMillis()
         val cooldownExpired = (now - prefs.lastPushTimestampMs) >= 3 * 3_600_000L
         if (candidate.signature != prefs.lastPushSignature || cooldownExpired) {
@@ -680,7 +684,7 @@ class MeteoViewModel(application: Application) : AndroidViewModel(application) {
                     WeatherCacheStore.updateWeatherStormTelemetry(appContext, storm)
                 }
                 weatherState.update { it.copy(stormTelemetry = storm) }
-                maybeDispatchSystemAlertPush(data, weatherState.value.rsoState.alerts, storm)
+                maybeDispatchSystemAlertPush(data, weatherState.value.rsoState.alerts, storm, weatherState.value.rsoState.notices)
             } catch (e: Exception) {
                 val msg = e.message ?: "Nieznany błąd API"
                 weatherState.update { it.copy(loadingWeather = false, weatherError = msg) }
@@ -817,7 +821,7 @@ class MeteoViewModel(application: Application) : AndroidViewModel(application) {
                     WeatherCacheStore.updateWeatherStormTelemetry(appContext, storm)
                 }
                 weatherState.update { it.copy(stormTelemetry = storm) }
-                maybeDispatchSystemAlertPush(data, weatherState.value.rsoState.alerts, storm)
+                maybeDispatchSystemAlertPush(data, weatherState.value.rsoState.alerts, storm, weatherState.value.rsoState.notices)
                 if (interactive) {
                     showToast(reason ?: "Wykryto przybliżoną lokalizację: ${data.location.name}.")
                 }
@@ -837,7 +841,7 @@ class MeteoViewModel(application: Application) : AndroidViewModel(application) {
                 val rsoNow = System.currentTimeMillis()
                 lastRsoSyncMs = rsoNow
                 withContext(Dispatchers.IO) {
-                    WeatherCacheStore.saveRso(appContext, next.alerts, rsoNow, next.rsoLoaded, next.imgwLoaded)
+                    WeatherCacheStore.saveRso(appContext, next.alerts, rsoNow, next.rsoLoaded, next.imgwLoaded, next.notices)
                 }
             }
             weatherState.update { it.copy(rsoState = next) }
@@ -872,7 +876,7 @@ class MeteoViewModel(application: Application) : AndroidViewModel(application) {
         if (!noticeTitle.isNullOrBlank()) {
             overlayState.update { cur ->
                 cur.copy(
-                    activeTab = MobileTabId.WEATHER,
+                    activeTab = MobileTabId.entries.firstOrNull { it.wire == tabWire } ?: MobileTabId.WEATHER,
                     forecastNoticeTitle = noticeTitle,
                     forecastNoticeMessage = noticeMessage.orEmpty(),
                     scrollToTopToken = cur.scrollToTopToken + 1L

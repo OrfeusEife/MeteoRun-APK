@@ -33,6 +33,7 @@ import com.example.model.MobileTabId
 import com.example.model.NotificationCategory
 import com.example.model.NotificationSeverity
 import com.example.model.RegionalAlert
+import com.example.model.RegionalAlertCategory
 import com.example.model.RegionalAlertSeverity
 import com.example.model.WeatherApiResponse
 import com.example.model.WeatherHour
@@ -84,12 +85,50 @@ object MeteoBackgroundEvaluator {
         weather: WeatherApiResponse,
         rsoAlerts: List<RegionalAlert>,
         storm: ConvectiveStormTelemetry?,
-        nowTick: Long = System.currentTimeMillis()
+        nowTick: Long = System.currentTimeMillis(),
+        rsoNotices: List<RegionalAlert> = emptyList()
     ): BackgroundPushCandidate? {
         val loc = weather.location
         val city = loc.name.ifBlank { "Twoja lokalizacja" }
         val countryNorm = loc.country.lowercase(Locale.ROOT).trim()
         val isPoland = countryNorm.isBlank() || countryNorm.contains("poland") || countryNorm.contains("polska")
+
+        // 0. Alerty RCB i pozostałe komunikaty RSO (bezpieczeństwo, hydrologia, woda pitna...) dla tej lokalizacji
+        if (isPoland) {
+            val rcbProvince = RsoService.resolveLocationVoivodeship(loc)
+            if (rcbProvince != null) {
+                val top = RsoService.filterAlertsForLocation(rsoNotices, loc)
+                    .filter {
+                        RsoService.isNoticeCurrent(it, nowTick) &&
+                            !RsoService.isSecurityAllClear(it) &&
+                            (it.isRsoAlarm || it.category == RegionalAlertCategory.SECURITY ||
+                                it.severity.rank >= RegionalAlertSeverity.MEDIUM.rank)
+                    }
+                    .sortedWith(
+                        compareByDescending<RegionalAlert> { it.category == RegionalAlertCategory.SECURITY }
+                            .thenByDescending { it.isRsoAlarm }
+                            .thenByDescending { it.severity.rank }
+                    )
+                    .firstOrNull()
+                if (top != null) {
+                    val security = top.category == RegionalAlertCategory.SECURITY
+                    val isRcb = security || top.isRsoAlarm
+                    val body = listOf(top.shortcut, top.content).filter { it.isNotBlank() }.joinToString("\n\n")
+                    return BackgroundPushCandidate(
+                        signature = "rcb:${top.id}:${rcbProvince.wire}",
+                        title = (if (isRcb) "Alert RCB" else "Komunikat RSO") + " · $city",
+                        message = top.title,
+                        severity = NotificationSeverity.DANGER,
+                        urgent = true,
+                        targetTab = MobileTabId.WARNINGS,
+                        alertKey = top.id.takeIf { security },
+                        alertTitle = top.title.takeIf { security },
+                        noticeTitle = if (security) null else top.title,
+                        noticeMessage = if (security) null else body.take(1200).ifBlank { top.title }
+                    )
+                }
+            }
+        }
 
         // 1. Active or upcoming RSO / regional warning for active location (powiat-narrowed)
         if (isPoland) {
@@ -324,7 +363,8 @@ class MeteoBackgroundWorker(
                     alerts = rso.alerts,
                     fetchedAtMs = nowSyncMs,
                     rsoLoaded = rso.rsoLoaded,
-                    imgwLoaded = rso.imgwLoaded
+                    imgwLoaded = rso.imgwLoaded,
+                    notices = rso.notices
                 )
             }
 
@@ -398,7 +438,8 @@ class MeteoBackgroundWorker(
                 val candidate = MeteoBackgroundEvaluator.evaluateAlertCandidate(
                     weather = weather,
                     rsoAlerts = rso?.alerts.orEmpty(),
-                    storm = storm
+                    storm = storm,
+                    rsoNotices = rso?.notices.orEmpty()
                 )
 
                 if (candidate != null) {

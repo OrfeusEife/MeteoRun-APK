@@ -461,8 +461,8 @@ fun RegionalNoticesCard(
     val relevant = remember(notices, activeProvince, location, nowTick) {
         if (activeProvince == null) emptyList()
         else RsoService.filterAlertsForLocation(notices, location).filter { n ->
-            RsoService.isNoticeCurrent(n, nowTick)
-        }
+            n.category != RegionalAlertCategory.SECURITY && RsoService.isNoticeCurrent(n, nowTick)
+        }.sortedWith(compareByDescending<RegionalAlert> { it.isRsoAlarm }.thenByDescending { it.severity.rank })
     }
     if (relevant.isEmpty()) return
 
@@ -470,11 +470,11 @@ fun RegionalNoticesCard(
         SectionHeader(
             title = "Komunikaty lokalne RSO (${relevant.size})",
             icon = Icons.Default.Shield,
-            subtitle = "Hydrologia, woda pitna i komunikaty drogowe"
+            subtitle = "Alerty RCB, hydrologia, woda pitna, drogi i inne"
         )
         Spacer(Modifier.height(10.dp))
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            relevant.take(6).forEach { n ->
+            relevant.forEach { n ->
                 var expanded by remember(n.id) { mutableStateOf(false) }
                 MeteoSubcard(modifier = Modifier.fillMaxWidth()) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -494,6 +494,83 @@ fun RegionalNoticesCard(
                             if (n.content.isNotBlank()) {
                                 TextButton(onClick = { expanded = !expanded }, contentPadding = PaddingValues(0.dp)) {
                                     Text(if (expanded) "Mniej" else "Więcej")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private val VOIVODESHIP_LABELS = mapOf(
+    "dolnoslaskie" to "dolnośląskie", "kujawsko-pomorskie" to "kujawsko-pomorskie",
+    "lubelskie" to "lubelskie", "lubuskie" to "lubuskie", "lodzkie" to "łódzkie",
+    "malopolskie" to "małopolskie", "mazowieckie" to "mazowieckie", "opolskie" to "opolskie",
+    "podkarpackie" to "podkarpackie", "podlaskie" to "podlaskie", "pomorskie" to "pomorskie",
+    "slaskie" to "śląskie", "swietokrzyskie" to "świętokrzyskie",
+    "warminsko-mazurskie" to "warmińsko-mazurskie", "wielkopolskie" to "wielkopolskie",
+    "zachodniopomorskie" to "zachodniopomorskie"
+)
+
+/** Wszystkie aktualne komunikaty RSO (w tym alerty RCB) z całej Polski, bez filtra lokalizacji i kategorii. */
+@Composable
+fun AllRsoNoticesCard(
+    items: List<RegionalAlert>,
+    nowTick: Long,
+    modifier: Modifier = Modifier
+) {
+    val palette = LocalMeteoTheme.current
+    val current = remember(items, nowTick) {
+        items.filter { RsoService.isNoticeCurrent(it, nowTick) }
+            .distinctBy { it.id }
+            .sortedWith(
+                compareByDescending<RegionalAlert> { it.category == RegionalAlertCategory.SECURITY }
+                    .thenByDescending { it.isRsoAlarm }
+                    .thenByDescending { it.severity.rank }
+            )
+    }
+    if (current.isEmpty()) return
+    var open by remember { mutableStateOf(false) }
+
+    MeteoCard(modifier = modifier.fillMaxWidth()) {
+        SectionHeader(
+            title = "Wszystkie komunikaty RSO w Polsce (${current.size})",
+            icon = Icons.Default.Shield,
+            subtitle = "Alerty RCB i komunikaty ze wszystkich województw",
+            trailing = {
+                TextButton(onClick = { open = !open }) { Text(if (open) "Zwiń" else "Pokaż") }
+            }
+        )
+        if (open) {
+            Spacer(Modifier.height(10.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                current.forEach { n ->
+                    var expanded by remember(n.id) { mutableStateOf(false) }
+                    val where = n.provinces.joinToString(", ") { VOIVODESHIP_LABELS[it.wire] ?: it.wire }
+                    MeteoSubcard(modifier = Modifier.fillMaxWidth()) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            AlertHazardBadge(n.title, n.category, n.severity, n.degree)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (n.isRsoAlarm || n.category == RegionalAlertCategory.SECURITY) "Alert RCB · ${n.category.labelPl}" else n.category.labelPl,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = palette.accent,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(n.title, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = palette.textPrimary)
+                                Text(where, style = MaterialTheme.typography.labelSmall, color = palette.textMuted)
+                                if (expanded && n.content.isNotBlank()) {
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(n.content, style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
+                                } else if (n.shortcut.isNotBlank()) {
+                                    Text(n.shortcut, style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
+                                }
+                                if (n.content.isNotBlank()) {
+                                    TextButton(onClick = { expanded = !expanded }, contentPadding = PaddingValues(0.dp)) {
+                                        Text(if (expanded) "Mniej" else "Więcej")
+                                    }
                                 }
                             }
                         }
