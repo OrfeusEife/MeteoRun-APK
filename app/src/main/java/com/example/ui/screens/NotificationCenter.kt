@@ -191,7 +191,7 @@ fun NotificationCenterDialog(
 
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             TextButton(onClick = { showSoundPicker = !showSoundPicker }) {
-                                Text("Melodia")
+                                Text("Dźwięk")
                             }
                             IconButton(
                                 onClick = onToggleSound,

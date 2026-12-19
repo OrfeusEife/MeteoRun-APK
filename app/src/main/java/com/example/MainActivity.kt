@@ -88,6 +88,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -1195,11 +1196,12 @@ private fun MeteoBottomNavBar(
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))
                 .padding(horizontal = 16.dp, vertical = 8.dp)
         ) {
+            // Pełne, nieprzezroczyste tło: półprzezroczysty kolor z cieniem dawał jasny prostokąt pod ikonami.
             Surface(
                 shape = RoundedCornerShape(32.dp),
-                color = palette.headerBg,
+                color = palette.surfaceSolid.compositeOver(palette.bgBottom),
                 border = BorderStroke(1.dp, palette.borderStrong.copy(alpha = 0.5f)),
-                shadowElevation = 8.dp,
+                shadowElevation = 6.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 NavigationBar(
