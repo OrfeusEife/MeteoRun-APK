@@ -769,8 +769,14 @@ fun MeteoRunApp(
                     initialProfile = prefs.profile,
                     initialTheme = prefs.themeId,
                     initialCity = prefs.lastCity.ifBlank { weather?.location?.name.orEmpty() },
+                    initialIconMode = prefs.iconMode,
+                    initialProvider = prefs.weatherProvider,
+                    notificationsEnabled = prefs.bgPushEnabled,
                     locating = state.weatherState.locating,
                     onChangeTheme = { viewModel.changeTheme(it) },
+                    onChangeIconMode = { viewModel.changeIconMode(it) },
+                    onSelectProvider = { viewModel.saveWeatherProvider(it) },
+                    onEnableNotifications = { runWithNotificationPermission { viewModel.setBgPushEnabled(true) } },
                     onUseGps = requestGpsLocation,
                     onComplete = { profile, city, theme, newShoe ->
                         viewModel.completeOnboarding(profile, city, theme, newShoe)

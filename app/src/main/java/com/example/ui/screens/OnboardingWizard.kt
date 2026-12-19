@@ -67,11 +67,14 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.model.IconSetMode
 import com.example.model.RunnerProfile
 import com.example.model.RunnerShoe
 import com.example.model.ThemeId
 import com.example.model.WeatherConstants
 import com.example.ui.components.MeteoSubcard
+import com.example.ui.components.ToneBadge
+import com.example.ui.components.WeatherIcon
 import com.example.ui.theme.LocalMeteoTheme
 import java.util.UUID
 import kotlin.math.roundToInt
@@ -81,8 +84,14 @@ fun OnboardingWizardDialog(
     initialProfile: RunnerProfile,
     initialTheme: ThemeId,
     initialCity: String,
+    initialIconMode: IconSetMode,
+    initialProvider: String,
+    notificationsEnabled: Boolean,
     locating: Boolean,
     onChangeTheme: (ThemeId) -> Unit,
+    onChangeIconMode: (IconSetMode) -> Unit,
+    onSelectProvider: (String) -> Unit,
+    onEnableNotifications: () -> Unit,
     onUseGps: () -> Unit,
     onComplete: (RunnerProfile, String?, ThemeId, RunnerShoe?) -> Unit,
     onSkip: () -> Unit
@@ -107,6 +116,8 @@ fun OnboardingWizardDialog(
     }
     var selectedTheme by remember(initialTheme) { mutableStateOf(initialTheme) }
     var ageStr by remember { mutableStateOf(TextFieldValue("")) }
+    var selectedProvider by remember(initialProvider) { mutableStateOf(initialProvider) }
+    var selectedIconMode by remember(initialIconMode) { mutableStateOf(initialIconMode) }
 
     var addShoe by remember { mutableStateOf(false) }
     var shoeName by remember { mutableStateOf(TextFieldValue("")) }
@@ -118,7 +129,10 @@ fun OnboardingWizardDialog(
         "Witaj w MeteoRun",
         "Twoje parametry",
         "Tętno i tempo Easy",
-        "Motyw i obuwie"
+        "Motyw i obuwie",
+        "Ikony pogody",
+        "Źródło pogody",
+        "Powiadomienia"
     )
 
     Dialog(
@@ -170,7 +184,7 @@ fun OnboardingWizardDialog(
                             }
                             Column {
                                 Text(
-                                    text = "KROK ${step + 1} Z 4",
+                                    text = "KROK ${step + 1} Z ${stepTitles.size}",
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = palette.accent
@@ -202,7 +216,7 @@ fun OnboardingWizardDialog(
                             .padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        repeat(4) { idx ->
+                        repeat(stepTitles.size) { idx ->
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
@@ -224,6 +238,139 @@ fun OnboardingWizardDialog(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         when (step) {
+                            4 -> {
+                                Text(
+                                    text = "Wybierz styl ikon pogody. Widget na ekranie głównym użyje tego samego zestawu. Zmienisz go później w Ustawieniach → Wygląd.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = palette.textSecondary
+                                )
+                                WeatherConstants.ICON_SET_OPTIONS.forEach { opt ->
+                                    val selected = selectedIconMode == opt.value
+                                    MeteoSubcard(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        bgColorOverride = if (selected) palette.accentSoft else palette.surfaceMuted,
+                                        borderColorOverride = if (selected) palette.accent else palette.borderSubtle,
+                                        onClick = {
+                                            selectedIconMode = opt.value
+                                            onChangeIconMode(opt.value)
+                                        }
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.weight(1f),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                            ) {
+                                                WeatherIcon(
+                                                    code = 1003,
+                                                    isDay = true,
+                                                    cdnUrl = "https://cdn.weatherapi.com/weather/64x64/day/116.png",
+                                                    text = "Częściowe zachmurzenie",
+                                                    mode = opt.value,
+                                                    size = 32.dp
+                                                )
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = opt.label,
+                                                        style = MaterialTheme.typography.labelLarge,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = if (selected) palette.accent else palette.textPrimary
+                                                    )
+                                                    Text(
+                                                        text = opt.desc,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = palette.textMuted
+                                                    )
+                                                }
+                                            }
+                                            if (selected) ToneBadge("Wybrany", tone = "accent")
+                                        }
+                                    }
+                                }
+                            }
+                            5 -> {
+                                Text(
+                                    text = "Wybierz głównego dostawcę prognozy. Większość działa bez klucza API, a brakujące dni i jakość powietrza są dopełniane z Open-Meteo. Zawsze możesz to zmienić w Ustawieniach → Dane.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = palette.textSecondary
+                                )
+                                WeatherConstants.WEATHER_PROVIDERS.filter { !it.requiresKey }.forEach { opt ->
+                                    val selected = selectedProvider == opt.id
+                                    MeteoSubcard(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        bgColorOverride = if (selected) palette.accentSoft else palette.surfaceMuted,
+                                        borderColorOverride = if (selected) palette.accent else palette.borderSubtle,
+                                        onClick = {
+                                            selectedProvider = opt.id
+                                            onSelectProvider(opt.id)
+                                        }
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                                Text(
+                                                    text = opt.name,
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (selected) palette.accent else palette.textPrimary
+                                                )
+                                                Text(
+                                                    text = opt.subtitle,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = palette.textMuted
+                                                )
+                                            }
+                                            if (selected) ToneBadge("Wybrany", tone = "accent")
+                                        }
+                                    }
+                                }
+                                Text(
+                                    text = "WeatherAPI.com wymaga własnego klucza. Dodasz go później w Ustawieniach → Dane.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = palette.textMuted
+                                )
+                            }
+                            6 -> {
+                                MeteoSubcard(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    bgColorOverride = palette.accentSoft
+                                ) {
+                                    Text(
+                                        text = "Powiadomienia w tle",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = palette.textPrimary
+                                    )
+                                    Spacer(Modifier.height(6.dp))
+                                    Text(
+                                        text = "MeteoRun sprawdza pogodę w tle i wyśle powiadomienie, gdy pojawi się ostrzeżenie IMGW lub RSO albo prognoza przewiduje silny wiatr lub opad. Przy pierwszym włączeniu Android poprosi o zgodę.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = palette.textSecondary
+                                    )
+                                }
+                                if (notificationsEnabled) {
+                                    ToneBadge("Powiadomienia włączone", tone = "good")
+                                } else {
+                                    Button(
+                                        onClick = onEnableNotifications,
+                                        modifier = Modifier.fillMaxWidth().testTag("onboarding_enable_notifications")
+                                    ) {
+                                        Text("Włącz powiadomienia")
+                                    }
+                                    Text(
+                                        text = "Możesz to pominąć i włączyć później w Ustawieniach.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = palette.textMuted
+                                    )
+                                }
+                            }
                             0 -> {
                                 MeteoSubcard(
                                     modifier = Modifier.fillMaxWidth(),
@@ -497,7 +644,7 @@ fun OnboardingWizardDialog(
                             Text("Wstecz")
                         }
 
-                        if (step < 3) {
+                        if (step < stepTitles.size - 1) {
                             Button(
                                 onClick = { step++ },
                                 modifier = Modifier.testTag("onboarding_next_button")
