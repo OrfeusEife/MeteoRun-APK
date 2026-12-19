@@ -137,7 +137,7 @@ fun OnboardingWizardDialog(
 
     Dialog(
         onDismissRequest = onSkip,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
     ) {
         Box(
             modifier = Modifier

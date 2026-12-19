@@ -459,7 +459,17 @@ object MeteoBackgroundScheduler {
         val runnerIds = runCatching {
             appWidgetManager.getAppWidgetIds(ComponentName(context.applicationContext, MeteoRunnerWidgetReceiver::class.java))
         }.getOrElse { IntArray(0) }
-        return weatherIds.isNotEmpty() || runnerIds.isNotEmpty()
+        val extraIds = listOf(
+            com.example.widget.MeteoAirWidgetReceiver::class.java,
+            com.example.widget.MeteoMiniWidgetReceiver::class.java,
+            com.example.widget.MeteoRunWindowWidgetReceiver::class.java,
+            com.example.widget.MeteoRunWeekWidgetReceiver::class.java
+        ).any { receiver ->
+            runCatching {
+                appWidgetManager.getAppWidgetIds(ComponentName(context.applicationContext, receiver)).isNotEmpty()
+            }.getOrDefault(false)
+        }
+        return weatherIds.isNotEmpty() || runnerIds.isNotEmpty() || extraIds
     }
 
     fun shouldEnableBackgroundSync(

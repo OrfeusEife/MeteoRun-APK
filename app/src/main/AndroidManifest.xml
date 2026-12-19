@@ -32,6 +32,7 @@
 
         <receiver
             android:name=".widget.MeteoWeatherWidgetReceiver"
+            android:label="MeteoRun · Pogoda"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
@@ -43,6 +44,7 @@
 
         <receiver
             android:name=".widget.MeteoRunnerWidgetReceiver"
+            android:label="MeteoRun · Biegacz"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
@@ -50,6 +52,54 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/meteo_runner_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.MeteoAirWidgetReceiver"
+            android:label="MeteoRun · Pogoda + powietrze"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/meteo_air_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.MeteoMiniWidgetReceiver"
+            android:label="MeteoRun · Pogoda mini"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/meteo_mini_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.MeteoRunWindowWidgetReceiver"
+            android:label="MeteoRun · Biegacz: okno biegowe"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/meteo_run_window_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.MeteoRunWeekWidgetReceiver"
+            android:label="MeteoRun · Biegacz: tydzień"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/meteo_run_week_widget_info" />
         </receiver>
     </application>
 

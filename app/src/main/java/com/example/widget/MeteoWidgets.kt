@@ -374,7 +374,7 @@ object WidgetBackgroundMapper {
     }
 }
 
-private fun buildWidgetLaunchIntent(context: Context, tab: MobileTabId): Intent {
+internal fun buildWidgetLaunchIntent(context: Context, tab: MobileTabId): Intent {
     return Intent(context, MainActivity::class.java).apply {
         action = "com.example.meteorun.ACTION_OPEN_FROM_WIDGET_${tab.wire}"
         flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -395,12 +395,12 @@ private val WIDGET_SIZE_WIDE = DpSize(285.dp, 105.dp)
 private val WIDGET_SIZE_TALL = DpSize(230.dp, 165.dp)
 private val WIDGET_SIZE_XL = DpSize(240.dp, 225.dp)
 
-private val COLOR_TEXT_PRIMARY = ColorProvider(Color(0xFFF8FAFC), Color(0xFFF8FAFC))
-private val COLOR_TEXT_SECONDARY = ColorProvider(Color(0xFFE2E8F0), Color(0xFFE2E8F0))
-private val COLOR_TEXT_MUTED = ColorProvider(Color(0xFF94A3B8), Color(0xFF94A3B8))
-private val COLOR_TEXT_TELEMETRY = ColorProvider(Color(0xFFCBD5E1), Color(0xFFCBD5E1))
-private val COLOR_BRAND_ACCENT = ColorProvider(Color(0xFF38BDF8), Color(0xFF38BDF8))
-private val COLOR_PILL_BG = ColorProvider(Color(0x401E293B), Color(0x401E293B))
+internal val COLOR_TEXT_PRIMARY = ColorProvider(Color(0xFFF8FAFC), Color(0xFFF8FAFC))
+internal val COLOR_TEXT_SECONDARY = ColorProvider(Color(0xFFE2E8F0), Color(0xFFE2E8F0))
+internal val COLOR_TEXT_MUTED = ColorProvider(Color(0xFF94A3B8), Color(0xFF94A3B8))
+internal val COLOR_TEXT_TELEMETRY = ColorProvider(Color(0xFFCBD5E1), Color(0xFFCBD5E1))
+internal val COLOR_BRAND_ACCENT = ColorProvider(Color(0xFF38BDF8), Color(0xFF38BDF8))
+internal val COLOR_PILL_BG = ColorProvider(Color(0x401E293B), Color(0x401E293B))
 
 private data class WeatherWidgetData(
     val city: String,
@@ -1114,7 +1114,7 @@ class MeteoWeatherWidget : GlanceAppWidget() {
     }
 }
 
-private fun syncWidgetBackgroundScheduleAsync(receiver: GlanceAppWidgetReceiver, context: Context, triggerNow: Boolean) {
+internal fun syncWidgetBackgroundScheduleAsync(receiver: GlanceAppWidgetReceiver, context: Context, triggerNow: Boolean) {
     val pending = receiver.goAsync()
     CoroutineScope(Dispatchers.IO).launch {
         try {
