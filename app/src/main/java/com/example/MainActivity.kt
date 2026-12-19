@@ -1113,15 +1113,7 @@ private fun MeteoBottomNavBar(
 ) {
     val palette = LocalMeteoTheme.current
     val isAccentDivider = palette.surfaceStyle == SurfaceStyle.HUD || palette.surfaceStyle == SurfaceStyle.SEGMENT
-    Column(modifier = Modifier.fillMaxWidth()) {
-        HorizontalDivider(
-            thickness = if (isAccentDivider) 1.5.dp else 1.dp,
-            color = palette.headerBorder
-        )
-        NavigationBar(
-            containerColor = palette.headerBg,
-            contentColor = palette.headerTextPrimary
-        ) {
+    val navItems: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {
         val itemColors = NavigationBarItemDefaults.colors(
             selectedIconColor = palette.headerAccent,
             selectedTextColor = palette.headerAccent,
@@ -1168,6 +1160,41 @@ private fun MeteoBottomNavBar(
             colors = itemColors,
             modifier = Modifier.testTag("nav_tab_warnings")
         )
+    }
+    if (palette.surfaceStyle == SurfaceStyle.GLASS) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))
+                .padding(horizontal = 16.dp, vertical = 8.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(32.dp),
+                color = palette.headerBg,
+                border = BorderStroke(1.dp, palette.borderStrong.copy(alpha = 0.5f)),
+                shadowElevation = 8.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                NavigationBar(
+                    containerColor = Color.Transparent,
+                    contentColor = palette.headerTextPrimary,
+                    tonalElevation = 0.dp,
+                    windowInsets = WindowInsets(0.dp, 0.dp, 0.dp, 0.dp),
+                    content = navItems
+                )
+            }
+        }
+    } else {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            HorizontalDivider(
+                thickness = if (isAccentDivider) 1.5.dp else 1.dp,
+                color = palette.headerBorder
+            )
+            NavigationBar(
+                containerColor = palette.headerBg,
+                contentColor = palette.headerTextPrimary,
+                content = navItems
+            )
         }
     }
 }

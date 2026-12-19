@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDownward
@@ -148,7 +149,10 @@ fun ToneBadge(
     Surface(
         modifier = modifier,
         color = bg,
-        shape = RoundedCornerShape(999.dp)
+        shape = RoundedCornerShape(999.dp),
+        border = if (palette.surfaceStyle == com.example.model.SurfaceStyle.GLASS) {
+            BorderStroke(1.dp, fg.copy(alpha = 0.5f))
+        } else null
     ) {
         Text(
             text = text,
@@ -178,10 +182,23 @@ fun SectionHeader(
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (icon != null) {
+                val glass = palette.surfaceStyle == com.example.model.SurfaceStyle.GLASS
                 Box(
                     modifier = Modifier
-                        .size(30.dp)
-                        .clip(RoundedCornerShape(8.dp))
+                        .size(if (glass) 38.dp else 30.dp)
+                        .then(
+                            if (glass) {
+                                Modifier.drawBehind {
+                                    drawCircle(
+                                        brush = Brush.radialGradient(
+                                            listOf(palette.accent.copy(alpha = 0.35f), Color.Transparent)
+                                        ),
+                                        radius = size.minDimension * 0.95f
+                                    )
+                                }
+                            } else Modifier
+                        )
+                        .clip(if (glass) CircleShape else RoundedCornerShape(8.dp))
                         .background(palette.accentSoft),
                     contentAlignment = Alignment.Center
                 ) {

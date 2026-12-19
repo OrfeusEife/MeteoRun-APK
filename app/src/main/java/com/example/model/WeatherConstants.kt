@@ -156,7 +156,8 @@ object WeatherConstants {
         AppearanceChoice(SurfaceStyle.BENTO, "Bento Soft", "Duże zaokrąglenia 24 dp, brak ramek i miękki cień", 0xFF0EA5E9),
         AppearanceChoice(SurfaceStyle.HUD, "Analityka Lab", "Ciemny nagłówek grafitowy, ostre karty 6 dp i morski akcent", 0xFF0D9488),
         AppearanceChoice(SurfaceStyle.SEGMENT, "Segment Pro", "Karbonowy nagłówek, sportowe karty 12 dp i żywy pomarańcz", 0xFFFC4C02),
-        AppearanceChoice(SurfaceStyle.MINIMAL, "Minimal / Flat", "Papierowa prostota bez cieni, linia 1 dp i leśna zieleń", 0xFF15803D)
+        AppearanceChoice(SurfaceStyle.MINIMAL, "Minimal / Flat", "Papierowa prostota bez cieni, linia 1 dp i leśna zieleń", 0xFF15803D),
+        AppearanceChoice(SurfaceStyle.GLASS, "Glass Pro", "Matowe szkło, karty 28 dp, świecące ikony, kapsułki i pływający pasek", 0xFF0A7BD8)
     )
 
     val START_SECTION_OPTIONS: List<AppearanceChoice<StartSectionId>> = listOf(

@@ -60,7 +60,8 @@ enum class SurfaceStyle(val wire: String) {
     BENTO("bento"),
     HUD("hud"),
     SEGMENT("segment"),
-    MINIMAL("minimal");
+    MINIMAL("minimal"),
+    GLASS("glass");
 
     companion object {
         fun fromWire(value: String?): SurfaceStyle = entries.firstOrNull { it.wire == value } ?: BENTO

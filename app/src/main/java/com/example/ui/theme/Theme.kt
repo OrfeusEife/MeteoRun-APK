@@ -183,6 +183,32 @@ fun resolveMeteoPalette(
             headerAccent = accent; headerAccentContrast = accentContrast
         }
 
+        SurfaceStyle.GLASS -> {
+            if (!isDark) {
+                bgTop = Color(0xFFEAF4FF); bgMid = Color(0xFFDCEBFB); bgBottom = Color(0xFFEAF3FC)
+                surface = Color(0xD1FFFFFF); surfaceBottom = Color(0xA8FFFFFF)
+                surfaceSolid = Color(0xE6FFFFFF); surfaceMuted = Color(0x99FFFFFF)
+                headerBg = Color(0xB8FFFFFF)
+                borderSubtle = Color(0xCCFFFFFF); borderStrong = Color(0x660A7BD8)
+                textPrimary = Color(0xFF0B1B33); textSecondary = Color(0xFF34455F); textMuted = Color(0xFF55657F)
+                accent = Color(0xFF0A7BD8); accentHover = Color(0xFF0865B0)
+                accentSoft = Color(0x1F0A7BD8); accentContrast = Color(0xFFFFFFFF)
+            } else {
+                bgTop = Color(0xFF04101F); bgMid = Color(0xFF071B35); bgBottom = Color(0xFF0A2748)
+                surface = Color(0xA31B3A5E); surfaceBottom = Color(0xB80B1C34)
+                surfaceSolid = Color(0xE60E2440); surfaceMuted = Color(0x6618395E)
+                headerBg = Color(0xCC0A1E38)
+                borderSubtle = Color(0x33A5C8F0); borderStrong = Color(0x6638BDF8)
+                textPrimary = Color(0xFFF4F8FF); textSecondary = Color(0xFFC7D6EA); textMuted = Color(0xFF93A9C6)
+                accent = Color(0xFF38BDF8); accentHover = Color(0xFF7DD3FC)
+                accentSoft = Color(0x2938BDF8); accentContrast = Color(0xFF04223A)
+            }
+            cardRadius = 28.dp; subcardRadius = 18.dp; cardElevation = 8.dp; cardBorderWidth = 1.dp
+            headerTextPrimary = textPrimary; headerTextSecondary = textSecondary
+            headerSurfaceSolid = surfaceSolid; headerBorder = borderSubtle
+            headerAccent = accent; headerAccentContrast = accentContrast
+        }
+
         SurfaceStyle.BENTO -> {
             surface = surfaceSolid; surfaceBottom = surfaceSolid
             borderSubtle = Color.Transparent
