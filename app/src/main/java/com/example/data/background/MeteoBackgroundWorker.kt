@@ -35,6 +35,7 @@ import com.example.model.NotificationSeverity
 import com.example.model.RegionalAlert
 import com.example.model.RegionalAlertSeverity
 import com.example.model.WeatherApiResponse
+import com.example.model.WeatherHour
 import com.example.widget.MeteoRunnerWidgetReceiver
 import com.example.widget.MeteoWeatherWidgetReceiver
 import com.example.widget.MeteoWidgetUpdater
@@ -45,7 +46,10 @@ import com.google.android.gms.tasks.CancellationTokenSource
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
@@ -63,6 +67,16 @@ data class BackgroundPushCandidate(
 )
 
 object MeteoBackgroundEvaluator {
+
+    /** Najbliższe godziny prognozy liczone od „teraz” w strefie czasowej miejsca (nie telefonu). */
+    private fun upcomingHours(weather: WeatherApiResponse, nowMs: Long, count: Int): List<WeatherHour> {
+        val tzId = weather.location.tzId.trim()
+        val tz = if (tzId.isNotBlank()) TimeZone.getTimeZone(tzId) else TimeZone.getDefault()
+        val nowPrefix = SimpleDateFormat("yyyy-MM-dd HH", Locale.US).apply { timeZone = tz }.format(Date(nowMs))
+        return weather.forecastDays.flatMap { it.hour }
+            .filter { it.time.replace('T', ' ').take(13) >= nowPrefix }
+            .take(count)
+    }
 
     fun evaluateAlertCandidate(
         weather: WeatherApiResponse,
@@ -139,15 +153,15 @@ object MeteoBackgroundEvaluator {
         }
 
         // 3. Heavy rain / strong wind / sudden snow within upcoming 3h
-        val upcoming = weather.forecastDays.flatMap { it.hour }.take(4)
+        val upcoming = upcomingHours(weather, nowTick, 4)
         val heavyRain = upcoming.firstOrNull { it.precipMm >= 2.5 }
         if (heavyRain != null) {
             val hh = heavyRain.time.split(' ', 'T').getOrNull(1)?.take(5) ?: "wkrótce"
             val mmStr = String.format(Locale.US, "%.1f", heavyRain.precipMm).replace('.', ',')
             return BackgroundPushCandidate(
                 signature = "rain:$city:$hh",
-                title = "Silny opad wkrótce · $city",
-                message = "Około $hh prognozowany opad $mmStr mm/h (${weather.current.tempC.roundToInt()}°C).",
+                title = "Prognoza: silny opad · $city",
+                message = "Model prognozy: około $hh opad $mmStr mm/h (${weather.current.tempC.roundToInt()}°C). To nie jest ostrzeżenie IMGW.",
                 severity = NotificationSeverity.WARN,
                 urgent = false,
                 targetTab = MobileTabId.WEATHER
@@ -160,8 +174,8 @@ object MeteoBackgroundEvaluator {
             val gust = maxOf(strongWind.windKph, strongWind.gustKph ?: 0.0).roundToInt()
             return BackgroundPushCandidate(
                 signature = "wind:$city:$hh",
-                title = "Silny wiatr · $city",
-                message = "Porywy do $gust km/h około $hh. Zachowaj ostrożność na trasie.",
+                title = "Prognoza: silny wiatr · $city",
+                message = "Model prognozy: porywy do $gust km/h około $hh. To nie jest ostrzeżenie IMGW ani RSO.",
                 severity = NotificationSeverity.WARN,
                 urgent = false,
                 targetTab = MobileTabId.WEATHER

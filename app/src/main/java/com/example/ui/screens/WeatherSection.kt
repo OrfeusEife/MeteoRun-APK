@@ -164,7 +164,10 @@ fun WeatherSection(
 
     val upcomingHours = remember(weather) {
         val all = weather.forecastDays.flatMap { it.hour }
-        val nowHourPrefix = SimpleDateFormat("yyyy-MM-dd HH", Locale.US).format(Calendar.getInstance().time)
+        // „Teraz” liczone w strefie czasowej wybranego miejsca, nie telefonu.
+        val tzId = weather.location.tzId.trim()
+        val tz = if (tzId.isNotBlank()) java.util.TimeZone.getTimeZone(tzId) else java.util.TimeZone.getDefault()
+        val nowHourPrefix = SimpleDateFormat("yyyy-MM-dd HH", Locale.US).apply { timeZone = tz }.format(java.util.Date())
         val idx = all.indexOfFirst { it.time.replace('T', ' ').take(13) >= nowHourPrefix }
         if (idx >= 0) all.drop(idx).take(24) else all.take(24)
     }
