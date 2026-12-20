@@ -32,6 +32,7 @@ object MeteoSystemNotifier {
 
     const val CHANNEL_ONGOING = "meteorun_ongoing_weather"
     const val CHANNEL_PUSH_ALERTS = "meteorun_push_alerts"
+    const val CHANNEL_RCB_CRITICAL = "meteorun_rcb_critical"
 
     const val ONGOING_NOTIFICATION_ID = 4101
     private const val PUSH_NOTIFICATION_BASE_ID = 4200
@@ -85,8 +86,25 @@ object MeteoSystemNotifier {
             setSound(defaultSound, audioAttrs)
         }
 
+        val rcbChannel = NotificationChannel(
+            CHANNEL_RCB_CRITICAL,
+            "Alerty RCB (priorytet)",
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = "Ważne komunikaty bezpieczeństwa i alerty RCB z RSO."
+            enableVibration(true)
+            lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+            val defaultSound = android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_NOTIFICATION)
+            val audioAttrs = android.media.AudioAttributes.Builder()
+                .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION)
+                .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+            setSound(defaultSound, audioAttrs)
+        }
+
         nm.createNotificationChannel(ongoingChannel)
         nm.createNotificationChannel(alertChannel)
+        nm.createNotificationChannel(rcbChannel)
     }
 
     fun formatStatusTempLabel(tempC: Double): String {
@@ -122,7 +140,8 @@ object MeteoSystemNotifier {
     fun extractActiveWarningShortLabel(
         weather: WeatherApiResponse,
         rsoAlerts: List<RegionalAlert>,
-        nowTick: Long = System.currentTimeMillis()
+        nowTick: Long = System.currentTimeMillis(),
+        rsoNotices: List<RegionalAlert> = emptyList()
     ): String? {
         val loc = weather.location
         val countryNorm = loc.country.lowercase(Locale.ROOT).trim()
@@ -130,10 +149,18 @@ object MeteoSystemNotifier {
         if (isPoland) {
             val province = RsoService.resolveLocationVoivodeship(loc)
             if (province != null) {
-                val matching = RsoService.resolveAlertsForLocation(rsoAlerts, loc, nowTick)
-                    .sortedByDescending { it.severity.rank }
+                val combined = RsoService.mergeAlertsAndRcbNotices(rsoAlerts, rsoNotices, nowTick)
+                val matching = RsoService.resolveAlertsForLocation(combined, loc, nowTick)
+                    .sortedWith(
+                        compareByDescending<RegionalAlert> { RsoService.isActiveRcbAlarm(it, nowTick) }
+                            .thenByDescending { it.severity.rank }
+                    )
                 val top = matching.firstOrNull()
                 if (top != null) {
+                    if (RsoService.isActiveRcbAlarm(top, nowTick)) {
+                        val clean = RsoService.stripRedundantRcbPrefix(top.title).ifBlank { "Zagrożenie" }
+                        return "ALERT RCB: $clean"
+                    }
                     val degreeStr = when {
                         top.degree != null -> "${top.degree}°"
                         top.severity == RegionalAlertSeverity.HIGH -> "3°"
@@ -244,13 +271,16 @@ object MeteoSystemNotifier {
             body
         }
 
+        val isRcbOngoing = !activeWarningShortLabel.isNullOrBlank() &&
+            activeWarningShortLabel.startsWith("ALERT RCB", ignoreCase = true)
+
         val builder = NotificationCompat.Builder(context, CHANNEL_ONGOING)
             .setContentTitle(title)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setSilent(true)
             .setCategory(NotificationCompat.CATEGORY_STATUS)
-            .setContentIntent(buildMainPendingIntent(context))
+            .setContentIntent(buildMainPendingIntent(context, openTabWire = if (isRcbOngoing) "warnings" else null))
             .setShowWhen(showOngoingDetails)
 
         if (showOngoingDetails) {
@@ -303,22 +333,26 @@ object MeteoSystemNotifier {
         alertKey: String? = null,
         alertTitle: String? = null,
         noticeTitle: String? = null,
-        noticeMessage: String? = null
+        noticeMessage: String? = null,
+        isRcb: Boolean = false
     ) {
         if (!hasNotificationPermission(context)) return
         ensureChannels(context)
 
         val notificationId = PUSH_NOTIFICATION_BASE_ID + ((signature.hashCode() and 0x7FFF) % 500)
+        val channelId = if (isRcb) CHANNEL_RCB_CRITICAL else CHANNEL_PUSH_ALERTS
 
-        val builder = NotificationCompat.Builder(context, CHANNEL_PUSH_ALERTS)
+        val builder = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(R.drawable.ic_stat_weather)
             .setContentTitle(title)
             .setContentText(message)
             .setStyle(NotificationCompat.BigTextStyle().bigText(message))
             .setAutoCancel(true)
             .setSilent(!soundEnabled)
-            .setPriority(if (urgent) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
-            .setCategory(if (urgent) NotificationCompat.CATEGORY_ALARM else NotificationCompat.CATEGORY_RECOMMENDATION)
+            .setOnlyAlertOnce(!isRcb)
+            .setPriority(if (urgent || isRcb) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
+            .setCategory(if (urgent || isRcb) NotificationCompat.CATEGORY_EVENT else NotificationCompat.CATEGORY_RECOMMENDATION)
+            .setVisibility(if (isRcb) NotificationCompat.VISIBILITY_PUBLIC else NotificationCompat.VISIBILITY_PRIVATE)
             .setContentIntent(buildMainPendingIntent(context, openTabWire, alertKey, alertTitle, noticeTitle, noticeMessage))
 
         runCatching {

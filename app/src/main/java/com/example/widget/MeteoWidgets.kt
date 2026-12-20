@@ -4,6 +4,9 @@ import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import com.example.data.local.UserPreferencesState
@@ -55,6 +58,7 @@ import com.example.data.local.WeatherCacheStore
 import com.example.data.network.RsoService
 import com.example.domain.RunnerMath
 import com.example.ui.components.loadWeatherIconBitmap
+import com.example.ui.components.peekWeatherIconBitmap
 import com.example.model.MobileTabId
 import com.example.model.RegionalAlert
 import com.example.model.RegionalAlertSeverity
@@ -80,7 +84,10 @@ data class WidgetAlertStatus(
 )
 
 object WidgetAlertHelper {
+    const val LEVEL_RCB = 5
+
     fun dotColorForLevel(level: Int): Color = when (level) {
+        LEVEL_RCB -> Color(0xFFEF4444) // ALERT RCB (czerwony, najwyższy priorytet)
         3 -> Color(0xFFEF4444) // 3° Alarm (czerwony)
         2 -> Color(0xFFF97316) // 2° Ostrzeżenie (pomarańczowy)
         1 -> Color(0xFFFACC15) // 1° Ostrzeżenie (żółty)
@@ -90,6 +97,7 @@ object WidgetAlertHelper {
     }
 
     fun formatBadge(level: Int, isUpcoming: Boolean): String = when (level) {
+        LEVEL_RCB -> if (isUpcoming) "Wkrótce RCB" else "ALERT RCB"
         3 -> if (isUpcoming) "Wkrótce 3°" else "3° Alarm"
         2 -> if (isUpcoming) "Wkrótce 2°" else "2° Ostrz."
         1 -> if (isUpcoming) "Wkrótce 1°" else "1° Ostrz."
@@ -102,38 +110,48 @@ object WidgetAlertHelper {
         weather: WeatherApiResponse,
         rsoAlerts: List<RegionalAlert>,
         nowMs: Long = System.currentTimeMillis(),
-        sourcesComplete: Boolean = true
+        sourcesComplete: Boolean = true,
+        rsoNotices: List<RegionalAlert> = emptyList()
     ): WidgetAlertStatus {
         val loc = weather.location
         val countryNorm = loc.country.lowercase(Locale.ROOT).trim()
         val isPoland = countryNorm.isBlank() || countryNorm.contains("poland") || countryNorm.contains("polska")
 
         if (isPoland && RsoService.resolveLocationVoivodeship(loc) != null) {
+            val combined = RsoService.mergeAlertsAndRcbNotices(rsoAlerts, rsoNotices, nowMs)
             val matching = runCatching {
-                RsoService.resolveAlertsForLocation(rsoAlerts, loc, nowMs)
+                RsoService.resolveAlertsForLocation(combined, loc, nowMs)
             }.getOrElse { emptyList() }
 
             if (matching.isNotEmpty()) {
                 val sorted = matching.sortedWith(
-                    compareByDescending<RegionalAlert> {
-                        it.degree ?: when (it.severity) {
-                            RegionalAlertSeverity.HIGH -> 3
-                            RegionalAlertSeverity.MEDIUM -> 2
-                            RegionalAlertSeverity.LOW -> 1
-                            RegionalAlertSeverity.INFO -> 0
+                    compareByDescending<RegionalAlert> { RsoService.isActiveRcbAlarm(it, nowMs) }
+                        .thenByDescending {
+                            it.degree ?: when (it.severity) {
+                                RegionalAlertSeverity.HIGH -> 3
+                                RegionalAlertSeverity.MEDIUM -> 2
+                                RegionalAlertSeverity.LOW -> 1
+                                RegionalAlertSeverity.INFO -> 0
+                            }
                         }
-                    }.thenByDescending { RsoService.isAlertOngoing(it, nowMs) }
+                        .thenByDescending { RsoService.isAlertOngoing(it, nowMs) }
                 )
                 val top = sorted.first()
+                val isRcb = RsoService.isActiveRcbAlarm(top, nowMs)
                 val isOngoing = RsoService.isAlertOngoing(top, nowMs)
                 val isUpcoming = !isOngoing
                 val level = when {
+                    isRcb -> LEVEL_RCB
                     top.degree == 3 || top.severity == RegionalAlertSeverity.HIGH -> 3
                     top.degree == 2 || top.severity == RegionalAlertSeverity.MEDIUM -> 2
                     top.degree == 1 || top.severity == RegionalAlertSeverity.LOW -> 1
                     else -> 4
                 }
-                val title = top.title.ifBlank { "Alert meteo" }
+                val title = if (isRcb) {
+                    RsoService.stripRedundantRcbPrefix(top.title).ifBlank { "Alert RCB" }
+                } else {
+                    top.title.ifBlank { "Alert meteo" }
+                }
                 return WidgetAlertStatus(
                     level = level,
                     isUpcoming = isUpcoming,
@@ -423,7 +441,142 @@ private data class WeatherWidgetData(
     val upcomingHoursWithIcons: List<WidgetHourlySlot>
 )
 
-private suspend fun loadWeatherWidgetData(context: Context, prefs: UserPreferencesState): WeatherWidgetData {
+internal data class WidgetRunnerInsight(
+    val score: Double?,
+    val scoreText: String,
+    val scoreColor: Color,
+    val statusBadge: String,
+    val windowTime: String,
+    val windowNote: String,
+    val fullText: String
+)
+
+internal fun scoreColorForRunning(score: Double?): Color = when {
+    score == null -> Color(0xFF94A3B8)
+    score >= 8.0 -> Color(0xFF34D399)
+    score >= 6.0 -> Color(0xFF38BDF8)
+    score >= 4.0 -> Color(0xFFFBBF24)
+    else -> Color(0xFFF87171)
+}
+
+internal fun resolveWidgetRunnerInsight(
+    prefs: UserPreferencesState,
+    cachedWeather: WeatherApiResponse?
+): WidgetRunnerInsight {
+    val cur = cachedWeather?.current
+    if (cur != null && cachedWeather != null) {
+        val todayDay = cachedWeather.forecastDays.firstOrNull()
+        val aqi = cur.airQuality?.usEpaIndex ?: 1
+        val isDay = !RunnerMath.resolveIsNightByAstro(cachedWeather, System.currentTimeMillis())
+        val condText = RunnerMath.translateWeatherCondition(cur.condition.code, isDay, cur.condition.text)
+        val dew = cur.dewpointC ?: (cur.tempC - ((100 - cur.humidity) / 5.0))
+        val score = RunnerMath.calculateRunningScore(
+            t = cur.tempC,
+            w = cur.windKph,
+            mm = cur.precipMm,
+            dp = dew,
+            aqi = aqi,
+            code = cur.condition.code,
+            text = condText,
+            dC = todayDay?.day?.dailyChanceOfRain ?: 0,
+            dM = todayDay?.day?.totalprecipMm ?: 0.0
+        )
+        val bestWin = RunnerMath.findBestRunningWindow(
+            hours = cachedWeather.forecastDays.flatMap { it.hour },
+            days = cachedWeather.forecastDays,
+            aqi = aqi,
+            fallbackChance = todayDay?.day?.dailyChanceOfRain ?: 0,
+            fallbackTotalMm = todayDay?.day?.totalprecipMm ?: 0.0
+        )
+        val scoreText = "${String.format(Locale.US, "%.1f", score).replace('.', ',')}/10"
+        val scoreColor = scoreColorForRunning(score)
+
+        val timeMatch = Regex("""ok\.?\s*(\d{1,2}:\d{2})""").find(bestWin.text)
+        val rangeMatch = Regex("""(\d{1,2}:\d{2}\s*[–-]\s*\d{1,2}:\d{2})""").find(bestWin.text)
+        val bestTimeScoreMatch = Regex("""ok\.?\s*\d{1,2}:\d{2}\s*\((\d+(?:\.\d+)?/10)\)""").find(bestWin.text)
+
+        val isNowOptimal = bestWin.badge.contains("teraz", ignoreCase = true)
+        val statusBadge = when {
+            bestWin.badge.isNotBlank() -> bestWin.badge
+            score >= 8.0 -> "Świetne warunki"
+            score >= 6.0 -> "Dobre warunki"
+            score >= 4.0 -> "Umiarkowanie"
+            else -> "Trudne warunki"
+        }
+        val windowTime = when {
+            isNowOptimal -> "Teraz"
+            timeMatch != null -> "ok. ${timeMatch.groupValues[1]}"
+            rangeMatch != null -> rangeMatch.groupValues[1]
+            score >= 6.5 -> "Teraz"
+            else -> "Sprawdź prognozę"
+        }
+        val windowNote = when {
+            isNowOptimal -> "Optymalna pora na trening"
+            bestTimeScoreMatch != null -> "Prognoza okna: ${bestTimeScoreMatch.groupValues[1].replace('.', ',')}"
+            bestWin.text.contains("opady", ignoreCase = true) -> "Możliwe opady — zabierz wiatrówkę"
+            score >= 6.5 -> "Dobre warunki do biegu teraz"
+            else -> bestWin.text.replace('.', ',').take(64)
+        }
+        return WidgetRunnerInsight(
+            score = score,
+            scoreText = scoreText,
+            scoreColor = scoreColor,
+            statusBadge = statusBadge,
+            windowTime = windowTime,
+            windowNote = windowNote,
+            fullText = bestWin.text
+        )
+    }
+
+    val raw = prefs.lastBestRunWindow.ifBlank { "17:00 – 19:00" }
+    val timeMatch = Regex("""ok\.?\s*(\d{1,2}:\d{2})""").find(raw)
+    val rangeMatch = Regex("""(\d{1,2}:\d{2}\s*[–-]\s*\d{1,2}:\d{2})""").find(raw)
+    val windowTime = when {
+        timeMatch != null -> "ok. ${timeMatch.groupValues[1]}"
+        rangeMatch != null -> rangeMatch.groupValues[1]
+        else -> raw.substringBefore(" (").trim().take(18)
+    }
+    val note = if (raw.contains("(")) raw.substringAfter("(").removeSuffix(")").trim() else ""
+    return WidgetRunnerInsight(
+        score = null,
+        scoreText = "–",
+        scoreColor = scoreColorForRunning(null),
+        statusBadge = "Okno biegowe",
+        windowTime = windowTime,
+        windowNote = note.ifBlank { "Otwórz aplikację po pełną ocenę" },
+        fullText = raw
+    )
+}
+
+internal fun sameWidgetRelevantPrefs(a: UserPreferencesState, b: UserPreferencesState): Boolean {
+    return a.lastCity == b.lastCity &&
+        a.lastCoords == b.lastCoords &&
+        a.weatherProvider == b.weatherProvider &&
+        a.iconMode == b.iconMode &&
+        a.widgetOpacityPercent == b.widgetOpacityPercent &&
+        a.lastWeatherTempC == b.lastWeatherTempC &&
+        a.lastWeatherFeelsLikeC == b.lastWeatherFeelsLikeC &&
+        a.lastWeatherCondCode == b.lastWeatherCondCode &&
+        a.lastWeatherCondText == b.lastWeatherCondText &&
+        a.lastWeatherIsDay == b.lastWeatherIsDay &&
+        a.lastWeatherWindKph == b.lastWeatherWindKph &&
+        a.lastWeatherPrecipMm == b.lastWeatherPrecipMm &&
+        a.lastWeatherPrecipChance == b.lastWeatherPrecipChance &&
+        a.lastWeatherHumidity == b.lastWeatherHumidity &&
+        a.lastWeatherPressureMb == b.lastWeatherPressureMb &&
+        a.lastWeatherRsoLevel == b.lastWeatherRsoLevel &&
+        a.lastWeatherRsoUpcoming == b.lastWeatherRsoUpcoming &&
+        a.lastWeatherRsoTitle == b.lastWeatherRsoTitle &&
+        a.lastBestRunWindow == b.lastBestRunWindow &&
+        a.lastWeeklyKm == b.lastWeeklyKm &&
+        a.lastWeeklyRunsCount == b.lastWeeklyRunsCount
+}
+
+private suspend fun loadWeatherWidgetData(
+    context: Context,
+    prefs: UserPreferencesState,
+    loadBitmaps: Boolean
+): WeatherWidgetData {
         val city = prefs.lastCity.ifBlank { "Warszawa" }
         val temp = prefs.lastWeatherTempC.roundToInt()
         val feels = prefs.lastWeatherFeelsLikeC.roundToInt()
@@ -461,10 +614,13 @@ private suspend fun loadWeatherWidgetData(context: Context, prefs: UserPreferenc
         val weatherIconRes = WidgetIconMapper.mapConditionToGlanceIcon(condCode, isDay, condText)
         val rsoDotColor = WidgetAlertHelper.dotColorForLevel(rsoLevel)
         val rsoBadge = WidgetAlertHelper.formatBadge(rsoLevel, rsoUpcoming)
-        val rsoSummaryLine = if (rsoLevel == 0) {
-            "Brak aktywnych alertów"
-        } else {
-            "$rsoBadge · $rsoTitle"
+        val rsoSummaryLine = when (rsoLevel) {
+            0 -> "Brak aktywnych alertów"
+            WidgetAlertHelper.LEVEL_RCB -> {
+                val cleanTitle = RsoService.stripRedundantRcbPrefix(rsoTitle)
+                if (cleanTitle.isNotBlank()) "$rsoBadge · $cleanTitle" else rsoBadge
+            }
+            else -> "$rsoBadge · $rsoTitle"
         }
         val upcomingHours = WidgetHourlyHelper.extractUpcomingHours(
             weather = cachedWeather,
@@ -472,18 +628,26 @@ private suspend fun loadWeatherWidgetData(context: Context, prefs: UserPreferenc
             maxHours = 5
         )
 
-        // Ikony w tym samym stylu co w aplikacji (ustawienie „zestaw ikon”).
+        // Szybki start: najpierw natychmiastowa pamięć podręczna / wektorowe drawables, potem pełne bitmapy.
         val iconMode = prefs.iconMode
         val iconCdnUrl = cachedWeather?.current?.condition?.icon.orEmpty()
-        val (weatherIconBitmap, upcomingHoursWithIcons) = coroutineScope {
-            val mainDeferred = async {
-                loadWeatherIconBitmap(context, iconMode, condCode, isDay, condText, iconCdnUrl, 160)
+        val (weatherIconBitmap, upcomingHoursWithIcons) = if (!loadBitmaps) {
+            val mainPeek = peekWeatherIconBitmap(iconMode, condCode, isDay, condText, iconCdnUrl, 160)
+            val hoursPeek = upcomingHours.map { slot ->
+                slot.copy(iconBitmap = peekWeatherIconBitmap(iconMode, slot.code, slot.isDay, slot.condText, slot.cdnUrl, 72))
             }
-            val hourDeferred = upcomingHours.map { slot ->
-                async { loadWeatherIconBitmap(context, iconMode, slot.code, slot.isDay, slot.condText, slot.cdnUrl, 72) }
+            mainPeek to hoursPeek
+        } else {
+            coroutineScope {
+                val mainDeferred = async {
+                    loadWeatherIconBitmap(context, iconMode, condCode, isDay, condText, iconCdnUrl, 160)
+                }
+                val hourDeferred = upcomingHours.map { slot ->
+                    async { loadWeatherIconBitmap(context, iconMode, slot.code, slot.isDay, slot.condText, slot.cdnUrl, 72) }
+                }
+                val hourBitmaps = hourDeferred.awaitAll()
+                mainDeferred.await() to upcomingHours.mapIndexed { i, slot -> slot.copy(iconBitmap = hourBitmaps[i]) }
             }
-            val hourBitmaps = hourDeferred.awaitAll()
-            mainDeferred.await() to upcomingHours.mapIndexed { i, slot -> slot.copy(iconBitmap = hourBitmaps[i]) }
         }
 
     return WeatherWidgetData(
@@ -498,25 +662,34 @@ private suspend fun loadWeatherWidgetData(context: Context, prefs: UserPreferenc
 
 class MeteoWeatherWidget : GlanceAppWidget() {
 
-    override val sizeMode: SizeMode = SizeMode.Responsive(
-        setOf(WIDGET_SIZE_COMPACT, WIDGET_SIZE_WIDE, WIDGET_SIZE_TALL, WIDGET_SIZE_XL)
-    )
+    override val sizeMode: SizeMode = SizeMode.Exact
 
     @OptIn(ExperimentalCoroutinesApi::class)
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        // Dane są czytane na bieżąco wewnątrz zawartości widgetu, więc zmiana lokalizacji
-        // odświeża widget od razu, także gdy poprzednia sesja Glance jeszcze działa.
         val prefsRepo = PreferencesRepository(context)
-        val initial = loadWeatherWidgetData(context, prefsRepo.preferencesFlow.first())
-        val dataFlow = prefsRepo.preferencesFlow.mapLatest { loadWeatherWidgetData(context, it) }
+        val initialPrefs = prefsRepo.preferencesFlow.first()
+        val initial = loadWeatherWidgetData(context, initialPrefs, loadBitmaps = false)
+        val dataFlow = prefsRepo.preferencesFlow
+            .distinctUntilChanged(::sameWidgetRelevantPrefs)
+            .flatMapLatest { prefs ->
+                flow {
+                    val fast = loadWeatherWidgetData(context, prefs, loadBitmaps = false)
+                    emit(fast)
+                    val missingIcon = fast.weatherIconBitmap == null || fast.upcomingHoursWithIcons.any { it.iconBitmap == null }
+                    if (missingIcon) {
+                        val rich = loadWeatherWidgetData(context, prefs, loadBitmaps = true)
+                        emit(rich)
+                    }
+                }
+            }
 
         provideContent {
             val data by dataFlow.collectAsState(initial)
             with(data) {
             val size = LocalSize.current
-            val isXl = size.height >= 225.dp
-            val isTall = size.height >= 165.dp
-            val isWide = size.width >= 285.dp
+            val isXl = size.height >= 220.dp
+            val isTall = size.height >= 128.dp
+            val isWide = size.width >= 260.dp
 
             GlanceTheme {
                 Column(
@@ -576,7 +749,29 @@ class MeteoWeatherWidget : GlanceAppWidget() {
                     Column(modifier = GlanceModifier.fillMaxWidth().defaultWeight()) {
                     when {
                         isTall -> {
-                            // Duży widżet (3x3 / 4x3 / 4x4): Hero zaraz pod nagłówkiem + duże czytelne kafelki i prognoza godzinowa
+                            // Wszystkie większe/standardowe widżety (4x2, 3x2, 3x3, 4x3, 4x4):
+                            // Tylko nagłówek, Hero, prognoza godzinowa i pasek ostrzeżeń (zero wiatru, opadów, wilgotności i ciśnienia!)
+                            val heroIconDp = when {
+                                isXl -> 64.dp
+                                size.height >= 175.dp -> 56.dp
+                                else -> 46.dp
+                            }
+                            val tempSp = when {
+                                isXl -> 38.sp
+                                size.height >= 175.dp -> 34.sp
+                                else -> 28.sp
+                            }
+                            val hourIconDp = when {
+                                isXl -> 26.dp
+                                size.height >= 175.dp -> 23.dp
+                                else -> 20.dp
+                            }
+                            val hourPadV = when {
+                                isXl -> 10.dp
+                                size.height >= 175.dp -> 8.dp
+                                else -> 5.dp
+                            }
+
                             Row(
                                 modifier = GlanceModifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.Vertical.CenterVertically
@@ -584,16 +779,16 @@ class MeteoWeatherWidget : GlanceAppWidget() {
                                 Image(
                                     provider = widgetIcon(weatherIconBitmap, weatherIconRes),
                                     contentDescription = condText,
-                                    modifier = GlanceModifier.size(if (isXl) 60.dp else 54.dp)
+                                    modifier = GlanceModifier.size(heroIconDp)
                                 )
-                                Spacer(GlanceModifier.width(12.dp))
+                                Spacer(GlanceModifier.width(10.dp))
                                 Column(modifier = GlanceModifier.defaultWeight()) {
                                     Row(verticalAlignment = Alignment.Vertical.Bottom) {
                                         Text(
                                             text = "$temp°",
                                             style = TextStyle(
                                                 color = COLOR_TEXT_PRIMARY,
-                                                fontSize = if (isXl) 36.sp else 32.sp,
+                                                fontSize = tempSp,
                                                 fontWeight = FontWeight.Bold
                                             ),
                                             maxLines = 1
@@ -603,7 +798,7 @@ class MeteoWeatherWidget : GlanceAppWidget() {
                                             text = "Odczuw. $feels°C",
                                             style = TextStyle(
                                                 color = COLOR_TEXT_MUTED,
-                                                fontSize = 12.5.sp
+                                                fontSize = if (size.height >= 175.dp) 13.sp else 11.5.sp
                                             ),
                                             maxLines = 1
                                         )
@@ -612,7 +807,7 @@ class MeteoWeatherWidget : GlanceAppWidget() {
                                         text = condText,
                                         style = TextStyle(
                                             color = COLOR_TEXT_SECONDARY,
-                                            fontSize = 14.sp,
+                                            fontSize = if (size.height >= 175.dp) 14.sp else 12.sp,
                                             fontWeight = FontWeight.Medium
                                         ),
                                         maxLines = 1
@@ -620,128 +815,21 @@ class MeteoWeatherWidget : GlanceAppWidget() {
                                 }
                             }
 
-                            Spacer(GlanceModifier.height(if (isXl) 10.dp else 7.dp))
-
-                            // Siatka 2x2 parametrów z wyraźnymi ikonami
-                            Row(modifier = GlanceModifier.fillMaxWidth()) {
-                                Box(
-                                    modifier = GlanceModifier
-                                        .defaultWeight()
-                                        .cornerRadius(12.dp)
-                                        .background(COLOR_PILL_BG)
-                                        .padding(horizontal = 10.dp, vertical = if (isXl) 7.dp else 6.dp)
-                                ) {
-                                    Row(verticalAlignment = Alignment.Vertical.CenterVertically) {
-                                        Image(
-                                            provider = ImageProvider(R.drawable.ic_weather_wind),
-                                            contentDescription = "Wiatr",
-                                            modifier = GlanceModifier.size(16.dp)
-                                        )
-                                        Spacer(GlanceModifier.width(6.dp))
-                                        Text(
-                                            text = "Wiatr $windKph km/h",
-                                            style = TextStyle(
-                                                color = COLOR_TEXT_TELEMETRY,
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.Medium
-                                            ),
-                                            maxLines = 1
-                                        )
-                                    }
-                                }
-                                Spacer(GlanceModifier.width(6.dp))
-                                Box(
-                                    modifier = GlanceModifier
-                                        .defaultWeight()
-                                        .cornerRadius(12.dp)
-                                        .background(COLOR_PILL_BG)
-                                        .padding(horizontal = 10.dp, vertical = if (isXl) 7.dp else 6.dp)
-                                ) {
-                                    Row(verticalAlignment = Alignment.Vertical.CenterVertically) {
-                                        Image(
-                                            provider = ImageProvider(R.drawable.ic_weather_rain),
-                                            contentDescription = "Opady",
-                                            modifier = GlanceModifier.size(16.dp)
-                                        )
-                                        Spacer(GlanceModifier.width(6.dp))
-                                        Text(
-                                            text = "Opady $precipStr",
-                                            style = TextStyle(
-                                                color = COLOR_TEXT_TELEMETRY,
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.Medium
-                                            ),
-                                            maxLines = 1
-                                        )
-                                    }
-                                }
-                            }
-
-                            Spacer(GlanceModifier.height(6.dp))
-
-                            Row(modifier = GlanceModifier.fillMaxWidth()) {
-                                Box(
-                                    modifier = GlanceModifier
-                                        .defaultWeight()
-                                        .cornerRadius(12.dp)
-                                        .background(COLOR_PILL_BG)
-                                        .padding(horizontal = 10.dp, vertical = if (isXl) 7.dp else 6.dp)
-                                ) {
-                                    Row(verticalAlignment = Alignment.Vertical.CenterVertically) {
-                                        Image(
-                                            provider = ImageProvider(R.drawable.ic_weather_humidity),
-                                            contentDescription = "Wilgotność",
-                                            modifier = GlanceModifier.size(16.dp)
-                                        )
-                                        Spacer(GlanceModifier.width(6.dp))
-                                        Text(
-                                            text = "Wilg. $humidity%",
-                                            style = TextStyle(
-                                                color = COLOR_TEXT_TELEMETRY,
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.Medium
-                                            ),
-                                            maxLines = 1
-                                        )
-                                    }
-                                }
-                                Spacer(GlanceModifier.width(6.dp))
-                                Box(
-                                    modifier = GlanceModifier
-                                        .defaultWeight()
-                                        .cornerRadius(12.dp)
-                                        .background(COLOR_PILL_BG)
-                                        .padding(horizontal = 10.dp, vertical = if (isXl) 7.dp else 6.dp)
-                                ) {
-                                    Row(verticalAlignment = Alignment.Vertical.CenterVertically) {
-                                        Image(
-                                            provider = ImageProvider(R.drawable.ic_weather_pressure),
-                                            contentDescription = "Ciśnienie",
-                                            modifier = GlanceModifier.size(16.dp)
-                                        )
-                                        Spacer(GlanceModifier.width(6.dp))
-                                        Text(
-                                            text = "$pressure hPa",
-                                            style = TextStyle(
-                                                color = COLOR_TEXT_TELEMETRY,
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.Medium
-                                            ),
-                                            maxLines = 1
-                                        )
-                                    }
-                                }
-                            }
+                            Spacer(GlanceModifier.defaultWeight())
 
                             if (upcomingHoursWithIcons.isNotEmpty()) {
-                                Spacer(GlanceModifier.height(if (isXl) 8.dp else 6.dp))
-                                val visibleSlots = upcomingHoursWithIcons.take(if (size.width >= 275.dp) 5 else 4)
+                                val slotCount = when {
+                                    isWide -> 5
+                                    size.width >= 200.dp -> 4
+                                    else -> 3
+                                }
+                                val visibleSlots = upcomingHoursWithIcons.take(slotCount)
                                 Box(
                                     modifier = GlanceModifier
                                         .fillMaxWidth()
-                                        .cornerRadius(12.dp)
+                                        .cornerRadius(14.dp)
                                         .background(COLOR_PILL_BG)
-                                        .padding(horizontal = 8.dp, vertical = if (isXl) 7.dp else 6.dp)
+                                        .padding(horizontal = 8.dp, vertical = hourPadV)
                                 ) {
                                     Row(
                                         modifier = GlanceModifier.fillMaxWidth(),
@@ -757,18 +845,18 @@ class MeteoWeatherWidget : GlanceAppWidget() {
                                                     style = TextStyle(color = COLOR_TEXT_MUTED, fontSize = 11.sp),
                                                     maxLines = 1
                                                 )
-                                                Spacer(GlanceModifier.height(3.dp))
+                                                Spacer(GlanceModifier.height(2.dp))
                                                 Image(
                                                     provider = widgetIcon(slot.iconBitmap, slot.iconRes),
                                                     contentDescription = slot.hourLabel,
-                                                    modifier = GlanceModifier.size(if (isXl) 24.dp else 21.dp)
+                                                    modifier = GlanceModifier.size(hourIconDp)
                                                 )
                                                 Spacer(GlanceModifier.height(2.dp))
                                                 Text(
                                                     text = "${slot.tempC}°",
                                                     style = TextStyle(
                                                         color = COLOR_TEXT_PRIMARY,
-                                                        fontSize = 12.5.sp,
+                                                        fontSize = 12.sp,
                                                         fontWeight = FontWeight.Bold
                                                     ),
                                                     maxLines = 1
@@ -779,13 +867,14 @@ class MeteoWeatherWidget : GlanceAppWidget() {
                                 }
                             }
 
+                            Spacer(GlanceModifier.defaultWeight())
                         }
 
                         isWide -> {
-                            // Szeroki widżet (4x2 / 5x2): Hero po lewej, prognoza 3h po prawej, poniżej wyraźny pasek 4 parametrów z ikonami
+                            // Bardzo niski szeroki widżet (np. 4x1): Hero po lewej, prognoza 3h po prawej (bez wiatru/opadów/wilgotności/ciśnienia)
                             val wideHours = upcomingHoursWithIcons.take(3)
                             Row(
-                                modifier = GlanceModifier.fillMaxWidth(),
+                                modifier = GlanceModifier.fillMaxWidth().defaultWeight(),
                                 verticalAlignment = Alignment.Vertical.CenterVertically
                             ) {
                                 Row(
@@ -795,7 +884,7 @@ class MeteoWeatherWidget : GlanceAppWidget() {
                                     Image(
                                         provider = widgetIcon(weatherIconBitmap, weatherIconRes),
                                         contentDescription = condText,
-                                        modifier = GlanceModifier.size(46.dp)
+                                        modifier = GlanceModifier.size(44.dp)
                                     )
                                     Spacer(GlanceModifier.width(8.dp))
                                     Column(modifier = GlanceModifier.defaultWeight()) {
@@ -804,7 +893,7 @@ class MeteoWeatherWidget : GlanceAppWidget() {
                                                 text = "$temp°",
                                                 style = TextStyle(
                                                     color = COLOR_TEXT_PRIMARY,
-                                                    fontSize = 27.sp,
+                                                    fontSize = 26.sp,
                                                     fontWeight = FontWeight.Bold
                                                 ),
                                                 maxLines = 1
@@ -831,34 +920,33 @@ class MeteoWeatherWidget : GlanceAppWidget() {
                                     }
                                 }
 
-                                Spacer(GlanceModifier.width(8.dp))
-
-                                Box(
-                                    modifier = GlanceModifier
-                                        .cornerRadius(12.dp)
-                                        .background(COLOR_PILL_BG)
-                                        .padding(horizontal = 8.dp, vertical = 5.dp)
-                                ) {
-                                    if (wideHours.isNotEmpty()) {
+                                if (wideHours.isNotEmpty()) {
+                                    Spacer(GlanceModifier.width(8.dp))
+                                    Box(
+                                        modifier = GlanceModifier
+                                            .cornerRadius(12.dp)
+                                            .background(COLOR_PILL_BG)
+                                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                                    ) {
                                         Row(verticalAlignment = Alignment.Vertical.CenterVertically) {
                                             wideHours.forEachIndexed { idx, slot ->
                                                 if (idx > 0) Spacer(GlanceModifier.width(8.dp))
                                                 Column(horizontalAlignment = Alignment.Horizontal.CenterHorizontally) {
                                                     Text(
                                                         text = slot.hourLabel,
-                                                        style = TextStyle(color = COLOR_TEXT_MUTED, fontSize = 10.5.sp),
+                                                        style = TextStyle(color = COLOR_TEXT_MUTED, fontSize = 10.sp),
                                                         maxLines = 1
                                                     )
                                                     Image(
                                                         provider = widgetIcon(slot.iconBitmap, slot.iconRes),
                                                         contentDescription = slot.hourLabel,
-                                                        modifier = GlanceModifier.size(19.dp)
+                                                        modifier = GlanceModifier.size(18.dp)
                                                     )
                                                     Text(
                                                         text = "${slot.tempC}°",
                                                         style = TextStyle(
                                                             color = COLOR_TEXT_PRIMARY,
-                                                            fontSize = 11.5.sp,
+                                                            fontSize = 11.sp,
                                                             fontWeight = FontWeight.Bold
                                                         ),
                                                         maxLines = 1
@@ -866,125 +954,15 @@ class MeteoWeatherWidget : GlanceAppWidget() {
                                                 }
                                             }
                                         }
-                                    } else {
-                                        Column {
-                                            Row(verticalAlignment = Alignment.Vertical.CenterVertically) {
-                                                Image(
-                                                    provider = ImageProvider(R.drawable.ic_weather_wind),
-                                                    contentDescription = "Wiatr",
-                                                    modifier = GlanceModifier.size(14.dp)
-                                                )
-                                                Spacer(GlanceModifier.width(4.dp))
-                                                Text(
-                                                    text = "$windKph km/h",
-                                                    style = TextStyle(color = COLOR_TEXT_TELEMETRY, fontSize = 11.5.sp),
-                                                    maxLines = 1
-                                                )
-                                                Spacer(GlanceModifier.width(8.dp))
-                                                Image(
-                                                    provider = ImageProvider(R.drawable.ic_weather_rain),
-                                                    contentDescription = "Opady",
-                                                    modifier = GlanceModifier.size(14.dp)
-                                                )
-                                                Spacer(GlanceModifier.width(4.dp))
-                                                Text(
-                                                    text = precipStr,
-                                                    style = TextStyle(color = COLOR_TEXT_TELEMETRY, fontSize = 11.5.sp),
-                                                    maxLines = 1
-                                                )
-                                            }
-                                            Spacer(GlanceModifier.height(4.dp))
-                                            Row(verticalAlignment = Alignment.Vertical.CenterVertically) {
-                                                Image(
-                                                    provider = ImageProvider(R.drawable.ic_weather_humidity),
-                                                    contentDescription = "Wilgotność",
-                                                    modifier = GlanceModifier.size(14.dp)
-                                                )
-                                                Spacer(GlanceModifier.width(4.dp))
-                                                Text(
-                                                    text = "$humidity%",
-                                                    style = TextStyle(color = COLOR_TEXT_TELEMETRY, fontSize = 11.5.sp),
-                                                    maxLines = 1
-                                                )
-                                                Spacer(GlanceModifier.width(8.dp))
-                                                Image(
-                                                    provider = ImageProvider(R.drawable.ic_weather_pressure),
-                                                    contentDescription = "Ciśnienie",
-                                                    modifier = GlanceModifier.size(14.dp)
-                                                )
-                                                Spacer(GlanceModifier.width(4.dp))
-                                                Text(
-                                                    text = "$pressure hPa",
-                                                    style = TextStyle(color = COLOR_TEXT_TELEMETRY, fontSize = 11.5.sp),
-                                                    maxLines = 1
-                                                )
-                                            }
-                                        }
                                     }
-                                }
-                            }
-
-                            if (wideHours.isNotEmpty()) {
-                                Spacer(GlanceModifier.height(5.dp))
-                                Row(
-                                    modifier = GlanceModifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.Vertical.CenterVertically
-                                ) {
-                                    Image(
-                                        provider = ImageProvider(R.drawable.ic_weather_wind),
-                                        contentDescription = "Wiatr",
-                                        modifier = GlanceModifier.size(14.dp)
-                                    )
-                                    Spacer(GlanceModifier.width(4.dp))
-                                    Text(
-                                        text = "$windKph km/h",
-                                        style = TextStyle(color = COLOR_TEXT_TELEMETRY, fontSize = 11.5.sp),
-                                        maxLines = 1
-                                    )
-                                    Spacer(GlanceModifier.defaultWeight())
-                                    Image(
-                                        provider = ImageProvider(R.drawable.ic_weather_rain),
-                                        contentDescription = "Opady",
-                                        modifier = GlanceModifier.size(14.dp)
-                                    )
-                                    Spacer(GlanceModifier.width(4.dp))
-                                    Text(
-                                        text = precipStr,
-                                        style = TextStyle(color = COLOR_TEXT_TELEMETRY, fontSize = 11.5.sp),
-                                        maxLines = 1
-                                    )
-                                    Spacer(GlanceModifier.defaultWeight())
-                                    Image(
-                                        provider = ImageProvider(R.drawable.ic_weather_humidity),
-                                        contentDescription = "Wilgotność",
-                                        modifier = GlanceModifier.size(14.dp)
-                                    )
-                                    Spacer(GlanceModifier.width(4.dp))
-                                    Text(
-                                        text = "$humidity%",
-                                        style = TextStyle(color = COLOR_TEXT_TELEMETRY, fontSize = 11.5.sp),
-                                        maxLines = 1
-                                    )
-                                    Spacer(GlanceModifier.defaultWeight())
-                                    Image(
-                                        provider = ImageProvider(R.drawable.ic_weather_pressure),
-                                        contentDescription = "Ciśnienie",
-                                        modifier = GlanceModifier.size(14.dp)
-                                    )
-                                    Spacer(GlanceModifier.width(4.dp))
-                                    Text(
-                                        text = "$pressure hPa",
-                                        style = TextStyle(color = COLOR_TEXT_TELEMETRY, fontSize = 11.5.sp),
-                                        maxLines = 1
-                                    )
                                 }
                             }
                         }
 
                         else -> {
-                            // Kompaktowy widżet (3x2): Wyraźne ikony i większe czcionki
+                            // Bardzo niski kompaktowy widżet (bez wiatru/opadów/wilgotności/ciśnienia)
                             Row(
-                                modifier = GlanceModifier.fillMaxWidth(),
+                                modifier = GlanceModifier.fillMaxWidth().defaultWeight(),
                                 verticalAlignment = Alignment.Vertical.CenterVertically
                             ) {
                                 Image(
@@ -1025,69 +1003,25 @@ class MeteoWeatherWidget : GlanceAppWidget() {
                                     )
                                 }
                             }
-
-                            Spacer(GlanceModifier.height(5.dp))
-
-                            Row(
-                                modifier = GlanceModifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.Vertical.CenterVertically
-                            ) {
-                                Image(
-                                    provider = ImageProvider(R.drawable.ic_weather_wind),
-                                    contentDescription = "Wiatr",
-                                    modifier = GlanceModifier.size(13.dp)
-                                )
-                                Spacer(GlanceModifier.width(3.dp))
-                                Text(
-                                    text = "$windKph km/h",
-                                    style = TextStyle(color = COLOR_TEXT_TELEMETRY, fontSize = 11.sp),
-                                    maxLines = 1
-                                )
-                                Spacer(GlanceModifier.defaultWeight())
-                                Image(
-                                    provider = ImageProvider(R.drawable.ic_weather_rain),
-                                    contentDescription = "Opady",
-                                    modifier = GlanceModifier.size(13.dp)
-                                )
-                                Spacer(GlanceModifier.width(3.dp))
-                                Text(
-                                    text = precipStr,
-                                    style = TextStyle(color = COLOR_TEXT_TELEMETRY, fontSize = 11.sp),
-                                    maxLines = 1
-                                )
-                                Spacer(GlanceModifier.defaultWeight())
-                                Image(
-                                    provider = ImageProvider(R.drawable.ic_weather_humidity),
-                                    contentDescription = "Wilgotność",
-                                    modifier = GlanceModifier.size(13.dp)
-                                )
-                                Spacer(GlanceModifier.width(3.dp))
-                                Text(
-                                    text = "$humidity%",
-                                    style = TextStyle(color = COLOR_TEXT_TELEMETRY, fontSize = 11.sp),
-                                    maxLines = 1
-                                )
-                                Spacer(GlanceModifier.defaultWeight())
-                                Image(
-                                    provider = ImageProvider(R.drawable.ic_weather_pressure),
-                                    contentDescription = "Ciśnienie",
-                                    modifier = GlanceModifier.size(13.dp)
-                                )
-                                Spacer(GlanceModifier.width(3.dp))
-                                Text(
-                                    text = "$pressure",
-                                    style = TextStyle(color = COLOR_TEXT_TELEMETRY, fontSize = 11.sp),
-                                    maxLines = 1
-                                )
-                            }
                         }
                     }
 
                     }
 
-                    // Dolny pasek RSO / Ostrzeżeń (zawsze w 1 linii)
+                    // Dolny pasek RSO / Ostrzeżeń (zawsze w 1 linii; czerwone tło dla pilnego ALERT RCB)
+                    val isRcbBar = rsoLevel == WidgetAlertHelper.LEVEL_RCB
+                    val barBg = ColorProvider(Color(0x52EF4444), Color(0x52EF4444))
+                    val rowMod = if (isRcbBar) {
+                        GlanceModifier
+                            .fillMaxWidth()
+                            .cornerRadius(10.dp)
+                            .background(barBg)
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    } else {
+                        GlanceModifier.fillMaxWidth()
+                    }
                     Row(
-                        modifier = GlanceModifier.fillMaxWidth(),
+                        modifier = rowMod,
                         verticalAlignment = Alignment.Vertical.CenterVertically
                     ) {
                         Box(
@@ -1145,10 +1079,13 @@ class MeteoWeatherWidgetReceiver : GlanceAppWidgetReceiver() {
 }
 
 private data class RunnerWidgetData(
-    val bestWindow: String,
+    val insight: WidgetRunnerInsight,
     val temp: Int,
     val wind: Int,
+    val humidity: Int,
     val condText: String,
+    val weatherIconRes: Int,
+    val weatherIconBitmap: Bitmap?,
     val weeklyKm: String,
     val weeklyRuns: Int,
     val rsoLevel: Int,
@@ -1157,62 +1094,98 @@ private data class RunnerWidgetData(
     val bgDrawableRes: Int
 )
 
-private fun loadRunnerWidgetData(prefs: UserPreferencesState): RunnerWidgetData {
-        val bestWindow = prefs.lastBestRunWindow.ifBlank { "17:00 – 19:00 (optymalne warunki)" }
-        val temp = prefs.lastWeatherTempC.roundToInt()
-        val wind = prefs.lastWeatherWindKph.roundToInt()
-        val condText = RunnerMath.translateWeatherCondition(
-            prefs.lastWeatherCondCode,
-            prefs.lastWeatherIsDay,
-            prefs.lastWeatherCondText.ifBlank { "Słonecznie" }
-        )
-        val weeklyKm = String.format(Locale.US, "%.1f", prefs.lastWeeklyKm).replace('.', ',')
-        val weeklyRuns = prefs.lastWeeklyRunsCount
-        val rsoLevel = prefs.lastWeatherRsoLevel
-        val rsoUpcoming = prefs.lastWeatherRsoUpcoming
-        val rsoDotColor = WidgetAlertHelper.dotColorForLevel(rsoLevel)
-        val rsoBadge = WidgetAlertHelper.formatBadge(rsoLevel, rsoUpcoming)
-
-        val opacityPercent = prefs.widgetOpacityPercent.coerceIn(0, 100)
-        val bgDrawableRes = WidgetBackgroundMapper.drawableForOpacity(opacityPercent)
+private suspend fun loadRunnerWidgetData(
+    context: Context,
+    prefs: UserPreferencesState,
+    loadBitmaps: Boolean
+): RunnerWidgetData {
+    val cachedWeather = WeatherCacheStore.readWeather(context)
+        ?.takeIf { WeatherCacheStore.matchesTarget(it, prefs.weatherProvider, prefs.lastCity, prefs.lastCoords) }
+        ?.weather
+    val insight = resolveWidgetRunnerInsight(prefs, cachedWeather)
+    val temp = prefs.lastWeatherTempC.roundToInt()
+    val wind = prefs.lastWeatherWindKph.roundToInt()
+    val humidity = prefs.lastWeatherHumidity
+    val isDay = if (cachedWeather != null) {
+        !RunnerMath.resolveIsNightByAstro(cachedWeather, System.currentTimeMillis())
+    } else prefs.lastWeatherIsDay
+    val condCode = prefs.lastWeatherCondCode
+    val condText = RunnerMath.translateWeatherCondition(
+        condCode,
+        isDay,
+        prefs.lastWeatherCondText.ifBlank { "Słonecznie" }
+    )
+    val iconRes = WidgetIconMapper.mapConditionToGlanceIcon(condCode, isDay, condText)
+    val iconCdn = cachedWeather?.current?.condition?.icon.orEmpty()
+    val bitmap = if (!loadBitmaps) {
+        peekWeatherIconBitmap(prefs.iconMode, condCode, isDay, condText, iconCdn, 120)
+    } else {
+        loadWeatherIconBitmap(context, prefs.iconMode, condCode, isDay, condText, iconCdn, 120)
+    }
+    val weeklyKm = String.format(Locale.US, "%.1f", prefs.lastWeeklyKm).replace('.', ',')
+    val weeklyRuns = prefs.lastWeeklyRunsCount
+    val rsoLevel = prefs.lastWeatherRsoLevel
+    val rsoUpcoming = prefs.lastWeatherRsoUpcoming
+    val rsoDotColor = WidgetAlertHelper.dotColorForLevel(rsoLevel)
+    val rsoBadge = WidgetAlertHelper.formatBadge(rsoLevel, rsoUpcoming)
+    val bgDrawableRes = WidgetBackgroundMapper.drawableForOpacity(prefs.widgetOpacityPercent.coerceIn(0, 100))
 
     return RunnerWidgetData(
-        bestWindow = bestWindow, temp = temp, wind = wind, condText = condText,
-        weeklyKm = weeklyKm, weeklyRuns = weeklyRuns, rsoLevel = rsoLevel,
-        rsoDotColor = rsoDotColor, rsoBadge = rsoBadge, bgDrawableRes = bgDrawableRes
+        insight = insight,
+        temp = temp,
+        wind = wind,
+        humidity = humidity,
+        condText = condText,
+        weatherIconRes = iconRes,
+        weatherIconBitmap = bitmap,
+        weeklyKm = weeklyKm,
+        weeklyRuns = weeklyRuns,
+        rsoLevel = rsoLevel,
+        rsoDotColor = rsoDotColor,
+        rsoBadge = rsoBadge,
+        bgDrawableRes = bgDrawableRes
     )
 }
 
 class MeteoRunnerWidget : GlanceAppWidget() {
 
-    override val sizeMode: SizeMode = SizeMode.Responsive(
-        setOf(WIDGET_SIZE_COMPACT, WIDGET_SIZE_WIDE, WIDGET_SIZE_TALL)
-    )
+    override val sizeMode: SizeMode = SizeMode.Exact
 
     @OptIn(ExperimentalCoroutinesApi::class)
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val prefsRepo = PreferencesRepository(context)
-        val initial = loadRunnerWidgetData(prefsRepo.preferencesFlow.first())
-        val dataFlow = prefsRepo.preferencesFlow.mapLatest { loadRunnerWidgetData(it) }
+        val initial = loadRunnerWidgetData(context, prefsRepo.preferencesFlow.first(), loadBitmaps = false)
+        val dataFlow = prefsRepo.preferencesFlow
+            .distinctUntilChanged(::sameWidgetRelevantPrefs)
+            .flatMapLatest { prefs ->
+                flow {
+                    val fast = loadRunnerWidgetData(context, prefs, loadBitmaps = false)
+                    emit(fast)
+                    if (fast.weatherIconBitmap == null) {
+                        emit(loadRunnerWidgetData(context, prefs, loadBitmaps = true))
+                    }
+                }
+            }
 
         provideContent {
             val data by dataFlow.collectAsState(initial)
             with(data) {
             val size = LocalSize.current
-            val isTall = size.height >= 165.dp
+            val isTall = size.height >= 125.dp
+            val scoreColorProvider = ColorProvider(insight.scoreColor, insight.scoreColor)
 
             GlanceTheme {
                 Column(
                     modifier = GlanceModifier
                         .fillMaxSize()
                         .appWidgetBackground()
-                        .cornerRadius(28.dp)
+                        .cornerRadius(24.dp)
                         .background(ImageProvider(bgDrawableRes))
-                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
                         .clickable(actionStartActivity(buildWidgetLaunchIntent(context, MobileTabId.SPORT))),
                     verticalAlignment = Alignment.Vertical.Top
                 ) {
-                    // Header + Odśwież
+                    // Header: ikona biegacza + nazwa + pigułka oceny z Centrum Biegacza + odśwież
                     Row(
                         modifier = GlanceModifier.fillMaxWidth(),
                         verticalAlignment = Alignment.Vertical.CenterVertically
@@ -1220,32 +1193,50 @@ class MeteoRunnerWidget : GlanceAppWidget() {
                         Image(
                             provider = ImageProvider(R.drawable.ic_widget_runner),
                             contentDescription = "Biegacz",
-                            modifier = GlanceModifier.size(17.dp)
+                            modifier = GlanceModifier.size(16.dp)
                         )
-                        Spacer(GlanceModifier.width(6.dp))
+                        Spacer(GlanceModifier.width(5.dp))
                         Text(
                             text = "MeteoRun · Biegacz",
                             style = TextStyle(
                                 color = COLOR_BRAND_ACCENT,
-                                fontSize = 13.sp,
+                                fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold
                             ),
                             maxLines = 1,
                             modifier = GlanceModifier.defaultWeight()
                         )
-                        Spacer(GlanceModifier.width(6.dp))
-                        Text(
-                            text = "$temp°C · $wind km/h",
-                            style = TextStyle(
-                                color = COLOR_TEXT_MUTED,
-                                fontSize = 11.sp
-                            ),
-                            maxLines = 1
-                        )
-                        Spacer(GlanceModifier.width(4.dp))
+                        if (insight.score != null) {
+                            Spacer(GlanceModifier.width(4.dp))
+                            Box(
+                                modifier = GlanceModifier
+                                    .cornerRadius(10.dp)
+                                    .background(ColorProvider(insight.scoreColor.copy(alpha = 0.22f), insight.scoreColor.copy(alpha = 0.22f)))
+                                    .padding(horizontal = 7.dp, vertical = 2.dp)
+                            ) {
+                                Row(verticalAlignment = Alignment.Vertical.CenterVertically) {
+                                    Image(
+                                        provider = ImageProvider(R.drawable.ic_widget_score),
+                                        contentDescription = "Ocena",
+                                        modifier = GlanceModifier.size(11.dp)
+                                    )
+                                    Spacer(GlanceModifier.width(3.dp))
+                                    Text(
+                                        text = insight.scoreText,
+                                        style = TextStyle(
+                                            color = scoreColorProvider,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold
+                                        ),
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(GlanceModifier.width(3.dp))
                         Box(
                             modifier = GlanceModifier
-                                .padding(4.dp)
+                                .padding(3.dp)
                                 .clickable(actionRunCallback<RefreshWidgetAction>())
                         ) {
                             Image(
@@ -1256,55 +1247,191 @@ class MeteoRunnerWidget : GlanceAppWidget() {
                         }
                     }
 
-                    Spacer(GlanceModifier.defaultWeight())
+                    Spacer(GlanceModifier.height(6.dp))
 
                     if (isTall) {
-                        Text(
-                            text = "Pogoda: $condText ($temp°C, wiatr $wind km/h)",
-                            style = TextStyle(
-                                color = COLOR_TEXT_TELEMETRY,
-                                fontSize = 11.sp
-                            ),
-                            maxLines = 1
-                        )
-                        Spacer(GlanceModifier.height(6.dp))
-                    }
+                        // Karta 1: Aktualne warunki dla biegacza z ikonami
+                        Box(
+                            modifier = GlanceModifier
+                                .fillMaxWidth()
+                                .cornerRadius(12.dp)
+                                .background(COLOR_PILL_BG)
+                                .padding(horizontal = 10.dp, vertical = 7.dp)
+                        ) {
+                            Row(
+                                modifier = GlanceModifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.Vertical.CenterVertically
+                            ) {
+                                Image(
+                                    provider = widgetIcon(weatherIconBitmap, weatherIconRes),
+                                    contentDescription = condText,
+                                    modifier = GlanceModifier.size(36.dp)
+                                )
+                                Spacer(GlanceModifier.width(8.dp))
+                                Column(modifier = GlanceModifier.defaultWeight()) {
+                                    Text(
+                                        text = "$temp°C",
+                                        style = TextStyle(color = COLOR_TEXT_PRIMARY, fontSize = 18.sp, fontWeight = FontWeight.Bold),
+                                        maxLines = 1
+                                    )
+                                    Text(
+                                        text = condText,
+                                        style = TextStyle(color = COLOR_TEXT_SECONDARY, fontSize = 11.sp),
+                                        maxLines = 1
+                                    )
+                                }
+                                Column(horizontalAlignment = Alignment.Horizontal.End) {
+                                    Row(verticalAlignment = Alignment.Vertical.CenterVertically) {
+                                        Image(
+                                            provider = ImageProvider(R.drawable.ic_weather_wind),
+                                            contentDescription = "Wiatr",
+                                            modifier = GlanceModifier.size(13.dp)
+                                        )
+                                        Spacer(GlanceModifier.width(4.dp))
+                                        Text(
+                                            text = "$wind km/h",
+                                            style = TextStyle(color = COLOR_TEXT_TELEMETRY, fontSize = 11.sp),
+                                            maxLines = 1
+                                        )
+                                    }
+                                    Spacer(GlanceModifier.height(3.dp))
+                                    Row(verticalAlignment = Alignment.Vertical.CenterVertically) {
+                                        Image(
+                                            provider = ImageProvider(R.drawable.ic_weather_humidity),
+                                            contentDescription = "Wilgotność",
+                                            modifier = GlanceModifier.size(13.dp)
+                                        )
+                                        Spacer(GlanceModifier.width(4.dp))
+                                        Text(
+                                            text = "$humidity%",
+                                            style = TextStyle(color = COLOR_TEXT_TELEMETRY, fontSize = 11.sp),
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                        }
 
-                    Box(
-                        modifier = GlanceModifier
-                            .fillMaxWidth()
-                            .cornerRadius(12.dp)
-                            .background(COLOR_PILL_BG)
-                            .padding(horizontal = 10.dp, vertical = 6.dp)
-                    ) {
-                        Column {
-                            Text(
-                                text = "Najlepsze okno:",
-                                style = TextStyle(
-                                    color = COLOR_TEXT_MUTED,
-                                    fontSize = 10.sp
-                                ),
-                                maxLines = 1
-                            )
-                            Text(
-                                text = bestWindow,
-                                style = TextStyle(
-                                    color = COLOR_TEXT_PRIMARY,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Bold
-                                ),
-                                maxLines = if (isTall) 2 else 1
-                            )
+                        Spacer(GlanceModifier.height(5.dp))
+
+                        // Karta 2: Najlepsze okno z Centrum Biegacza
+                        val roomyRunner = size.height >= 180.dp
+                        Box(
+                            modifier = GlanceModifier
+                                .fillMaxWidth()
+                                .cornerRadius(12.dp)
+                                .background(COLOR_PILL_BG)
+                                .padding(horizontal = 10.dp, vertical = if (roomyRunner) 8.dp else 5.dp)
+                        ) {
+                            Row(
+                                modifier = GlanceModifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.Vertical.CenterVertically
+                            ) {
+                                Image(
+                                    provider = ImageProvider(R.drawable.ic_widget_clock),
+                                    contentDescription = "Okno biegowe",
+                                    modifier = GlanceModifier.size(if (roomyRunner) 22.dp else 18.dp)
+                                )
+                                Spacer(GlanceModifier.width(7.dp))
+                                Column(modifier = GlanceModifier.defaultWeight()) {
+                                    Text(
+                                        text = "${insight.statusBadge} · ${insight.windowTime}",
+                                        style = TextStyle(
+                                            color = COLOR_TEXT_PRIMARY,
+                                            fontSize = if (roomyRunner) 13.sp else 12.sp,
+                                            fontWeight = FontWeight.Bold
+                                        ),
+                                        maxLines = 1
+                                    )
+                                    Text(
+                                        text = insight.windowNote,
+                                        style = TextStyle(
+                                            color = COLOR_TEXT_TELEMETRY,
+                                            fontSize = 10.sp
+                                        ),
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        // Kompaktowy / szeroki: dwie spójne pigułki obok siebie — zero pustej przestrzeni
+                        Row(
+                            modifier = GlanceModifier.fillMaxWidth().defaultWeight(),
+                            verticalAlignment = Alignment.Vertical.CenterVertically
+                        ) {
+                            Box(
+                                modifier = GlanceModifier
+                                    .defaultWeight()
+                                    .cornerRadius(12.dp)
+                                    .background(COLOR_PILL_BG)
+                                    .padding(horizontal = 9.dp, vertical = 6.dp)
+                            ) {
+                                Row(verticalAlignment = Alignment.Vertical.CenterVertically) {
+                                    Image(
+                                        provider = ImageProvider(R.drawable.ic_widget_clock),
+                                        contentDescription = "Okno biegowe",
+                                        modifier = GlanceModifier.size(18.dp)
+                                    )
+                                    Spacer(GlanceModifier.width(6.dp))
+                                    Column(modifier = GlanceModifier.defaultWeight()) {
+                                        Text(
+                                            text = insight.statusBadge,
+                                            style = TextStyle(color = scoreColorProvider, fontSize = 10.sp, fontWeight = FontWeight.Bold),
+                                            maxLines = 1
+                                        )
+                                        Text(
+                                            text = insight.windowTime,
+                                            style = TextStyle(color = COLOR_TEXT_PRIMARY, fontSize = 13.5.sp, fontWeight = FontWeight.Bold),
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(GlanceModifier.width(6.dp))
+                            Box(
+                                modifier = GlanceModifier
+                                    .cornerRadius(12.dp)
+                                    .background(COLOR_PILL_BG)
+                                    .padding(horizontal = 8.dp, vertical = 6.dp)
+                            ) {
+                                Row(verticalAlignment = Alignment.Vertical.CenterVertically) {
+                                    Image(
+                                        provider = widgetIcon(weatherIconBitmap, weatherIconRes),
+                                        contentDescription = condText,
+                                        modifier = GlanceModifier.size(26.dp)
+                                    )
+                                    Spacer(GlanceModifier.width(5.dp))
+                                    Column {
+                                        Text(
+                                            text = "$temp°C",
+                                            style = TextStyle(color = COLOR_TEXT_PRIMARY, fontSize = 13.sp, fontWeight = FontWeight.Bold),
+                                            maxLines = 1
+                                        )
+                                        Text(
+                                            text = "$wind km/h",
+                                            style = TextStyle(color = COLOR_TEXT_TELEMETRY, fontSize = 10.sp),
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
 
                     Spacer(GlanceModifier.defaultWeight())
 
-                    // Stopka: Tygodniowy licznik + status alertów
+                    // Stopka: Tygodniowy licznik z ikoną kalendarza + status alertów
                     Row(
                         modifier = GlanceModifier.fillMaxWidth(),
                         verticalAlignment = Alignment.Vertical.CenterVertically
                     ) {
+                        Image(
+                            provider = ImageProvider(R.drawable.ic_widget_calendar),
+                            contentDescription = "Ten tydzień",
+                            modifier = GlanceModifier.size(13.dp)
+                        )
+                        Spacer(GlanceModifier.width(4.dp))
                         Text(
                             text = "Ten tydzień: $weeklyKm km ($weeklyRuns)",
                             style = TextStyle(
@@ -1314,8 +1441,20 @@ class MeteoRunnerWidget : GlanceAppWidget() {
                             maxLines = 1,
                             modifier = GlanceModifier.defaultWeight()
                         )
-                        Spacer(GlanceModifier.width(8.dp))
-                        Row(verticalAlignment = Alignment.Vertical.CenterVertically) {
+                        Spacer(GlanceModifier.width(6.dp))
+                        val isRcbBadge = rsoLevel == WidgetAlertHelper.LEVEL_RCB
+                        val badgeRowMod = if (isRcbBadge) {
+                            GlanceModifier
+                                .cornerRadius(8.dp)
+                                .background(ColorProvider(Color(0x52EF4444), Color(0x52EF4444)))
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        } else {
+                            GlanceModifier
+                        }
+                        Row(
+                            modifier = badgeRowMod,
+                            verticalAlignment = Alignment.Vertical.CenterVertically
+                        ) {
                             Box(
                                 modifier = GlanceModifier
                                     .size(7.dp)
@@ -1327,7 +1466,7 @@ class MeteoRunnerWidget : GlanceAppWidget() {
                                 text = rsoBadge,
                                 style = TextStyle(
                                     color = if (rsoLevel != 0) COLOR_TEXT_PRIMARY else COLOR_TEXT_MUTED,
-                                    fontSize = 10.sp,
+                                    fontSize = 10.5.sp,
                                     fontWeight = if (rsoLevel != 0) FontWeight.Bold else FontWeight.Normal
                                 ),
                                 maxLines = 1

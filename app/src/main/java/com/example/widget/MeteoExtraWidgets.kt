@@ -26,7 +26,6 @@ import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.provideContent
 import androidx.glance.background
 import androidx.glance.color.ColorProvider
-import androidx.glance.unit.ColorProvider as GlanceColorProvider
 import androidx.glance.layout.Alignment
 import androidx.glance.layout.Box
 import androidx.glance.layout.Column
@@ -42,6 +41,7 @@ import androidx.glance.layout.width
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
+import androidx.glance.unit.ColorProvider as GlanceColorProvider
 import com.example.R
 import com.example.data.local.PreferencesRepository
 import com.example.data.local.UserPreferencesState
@@ -49,9 +49,12 @@ import com.example.data.local.WeatherCacheStore
 import com.example.domain.RunnerMath
 import com.example.model.MobileTabId
 import com.example.ui.components.loadWeatherIconBitmap
+import com.example.ui.components.peekWeatherIconBitmap
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -70,19 +73,25 @@ internal data class ExtraWidgetData(
     val pm25: Double?,
     val pm10: Double?,
     val aqLabel: String,
-    val bestWindowTime: String,
-    val bestWindowNote: String,
+    val runner: WidgetRunnerInsight,
     val weeklyKm: String,
     val weeklyRuns: Int,
     val avgKm: String,
+    val rsoLevel: Int,
     val rsoDot: Color,
-    val rsoBadge: String
+    val rsoBadge: String,
+    val rsoTitle: String
 )
 
 private fun fmt1(v: Double?): String =
     v?.let { String.format(Locale.US, "%.1f", it).replace('.', ',') } ?: "–"
 
-private suspend fun loadExtraData(context: Context, prefs: UserPreferencesState, withIcon: Boolean): ExtraWidgetData {
+private suspend fun loadExtraData(
+    context: Context,
+    prefs: UserPreferencesState,
+    withIcon: Boolean,
+    loadBitmaps: Boolean
+): ExtraWidgetData {
     val cached = WeatherCacheStore.readWeather(context)
         ?.takeIf { WeatherCacheStore.matchesTarget(it, prefs.weatherProvider, prefs.lastCity, prefs.lastCoords) }
         ?.weather
@@ -91,16 +100,18 @@ private suspend fun loadExtraData(context: Context, prefs: UserPreferencesState,
     } else prefs.lastWeatherIsDay
     val code = prefs.lastWeatherCondCode
     val condText = RunnerMath.translateWeatherCondition(code, isDay, prefs.lastWeatherCondText.ifBlank { "Słonecznie" })
-    val bitmap = if (withIcon) {
-        loadWeatherIconBitmap(context, prefs.iconMode, code, isDay, condText, cached?.current?.condition?.icon.orEmpty(), 140)
-    } else null
+    val iconCdn = cached?.current?.condition?.icon.orEmpty()
+    val bitmap = when {
+        !withIcon -> null
+        !loadBitmaps -> peekWeatherIconBitmap(prefs.iconMode, code, isDay, condText, iconCdn, 130)
+        else -> loadWeatherIconBitmap(context, prefs.iconMode, code, isDay, condText, iconCdn, 130)
+    }
     val aq = cached?.current?.airQuality
     val aqi = aq?.usEpaIndex
-    val aqLabel = if (aqi != null) RunnerMath.getAirQualityAssessment(aqi, aq?.pm25, aq?.pm10).label else "Brak danych"
-    val window = prefs.lastBestRunWindow.ifBlank { "17:00 – 19:00 (optymalne warunki)" }
-    val windowTime = window.substringBefore(" (").trim()
-    val windowNote = if (window.contains("(")) window.substringAfter("(").removeSuffix(")").trim() else ""
+    val aqLabel = if (aqi != null) RunnerMath.getAirQualityAssessment(aqi, aq.pm25, aq.pm10).label else "Brak danych"
+    val runner = resolveWidgetRunnerInsight(prefs, cached)
     val runs = prefs.lastWeeklyRunsCount
+    val rsoLevel = prefs.lastWeatherRsoLevel
     return ExtraWidgetData(
         city = prefs.lastCity.ifBlank { "Warszawa" },
         temp = prefs.lastWeatherTempC.roundToInt(),
@@ -115,13 +126,18 @@ private suspend fun loadExtraData(context: Context, prefs: UserPreferencesState,
         pm25 = aq?.pm25,
         pm10 = aq?.pm10,
         aqLabel = aqLabel,
-        bestWindowTime = windowTime,
-        bestWindowNote = windowNote,
+        runner = runner,
         weeklyKm = fmt1(prefs.lastWeeklyKm),
         weeklyRuns = runs,
         avgKm = if (runs > 0) fmt1(prefs.lastWeeklyKm / runs) else "–",
-        rsoDot = WidgetAlertHelper.dotColorForLevel(prefs.lastWeatherRsoLevel),
-        rsoBadge = WidgetAlertHelper.formatBadge(prefs.lastWeatherRsoLevel, prefs.lastWeatherRsoUpcoming)
+        rsoLevel = rsoLevel,
+        rsoDot = WidgetAlertHelper.dotColorForLevel(rsoLevel),
+        rsoBadge = WidgetAlertHelper.formatBadge(rsoLevel, prefs.lastWeatherRsoUpcoming),
+        rsoTitle = if (rsoLevel == WidgetAlertHelper.LEVEL_RCB) {
+            com.example.data.network.RsoService.stripRedundantRcbPrefix(prefs.lastWeatherRsoTitle).ifBlank { "Alert RCB" }
+        } else {
+            prefs.lastWeatherRsoTitle.ifBlank { "Alert" }
+        }
     )
 }
 
@@ -192,11 +208,88 @@ private fun RefreshButton() {
 }
 
 @Composable
+private fun ScorePill(insight: WidgetRunnerInsight) {
+    if (insight.score == null) return
+    val c = insight.scoreColor
+    Box(
+        modifier = GlanceModifier
+            .cornerRadius(10.dp)
+            .background(cp(c.copy(alpha = 0.22f)))
+            .padding(horizontal = 6.dp, vertical = 2.dp)
+    ) {
+        Row(verticalAlignment = Alignment.Vertical.CenterVertically) {
+            Image(
+                provider = ImageProvider(R.drawable.ic_widget_score),
+                contentDescription = "Ocena",
+                modifier = GlanceModifier.size(10.dp)
+            )
+            Spacer(GlanceModifier.width(3.dp))
+            W(insight.scoreText, 11, cp(c), bold = true)
+        }
+    }
+}
+
+@Composable
+private fun AlertInline(d: ExtraWidgetData, fontSize: Int = 10, fullTitle: Boolean = false) {
+    val isRcb = d.rsoLevel == WidgetAlertHelper.LEVEL_RCB
+    val label = if (fullTitle && d.rsoLevel > 0) "${d.rsoBadge} · ${d.rsoTitle}" else d.rsoBadge
+    val mod = if (isRcb) {
+        GlanceModifier
+            .cornerRadius(8.dp)
+            .background(cp(Color(0x52EF4444)))
+            .padding(horizontal = 6.dp, vertical = 2.dp)
+    } else {
+        GlanceModifier
+    }
+    Row(modifier = mod, verticalAlignment = Alignment.Vertical.CenterVertically) {
+        Box(modifier = GlanceModifier.size(7.dp).background(cp(d.rsoDot)).cornerRadius(4.dp)) {}
+        Spacer(GlanceModifier.width(5.dp))
+        W(
+            text = label,
+            size = fontSize,
+            color = if (d.rsoLevel > 0) COLOR_TEXT_PRIMARY else COLOR_TEXT_MUTED,
+            bold = d.rsoLevel > 0,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun MetricPill(
+    iconRes: Int,
+    contentDesc: String,
+    label: String,
+    value: String,
+    modifier: GlanceModifier = GlanceModifier
+) {
+    Box(
+        modifier = modifier
+            .cornerRadius(12.dp)
+            .background(COLOR_PILL_BG)
+            .padding(horizontal = 8.dp, vertical = 6.dp)
+    ) {
+        Row(verticalAlignment = Alignment.Vertical.CenterVertically) {
+            Image(
+                provider = ImageProvider(iconRes),
+                contentDescription = contentDesc,
+                modifier = GlanceModifier.size(15.dp)
+            )
+            Spacer(GlanceModifier.width(5.dp))
+            Column {
+                W(label, 9, COLOR_TEXT_MUTED)
+                W(value, 12, COLOR_TEXT_PRIMARY, bold = true)
+            }
+        }
+    }
+}
+
+@Composable
 private fun WidgetShell(
     context: Context,
     bgRes: Int,
     tab: MobileTabId,
-    padding: Int = 12,
+    paddingH: Int = 12,
+    paddingV: Int = 10,
     content: @Composable ColumnScope.() -> Unit
 ) {
     GlanceTheme {
@@ -206,7 +299,7 @@ private fun WidgetShell(
                 .appWidgetBackground()
                 .cornerRadius(24.dp)
                 .background(ImageProvider(bgRes))
-                .padding(padding.dp)
+                .padding(horizontal = paddingH.dp, vertical = paddingV.dp)
                 .clickable(actionStartActivity(buildWidgetLaunchIntent(context, tab))),
             verticalAlignment = Alignment.Vertical.Top
         ) {
@@ -215,12 +308,12 @@ private fun WidgetShell(
     }
 }
 
-/** Baza: dane czytane na bieżąco, układ zależy od rozmiaru (SizeMode.Responsive). */
+/** Baza: natychmiastowy render z pamięci podręcznej/wektorów, potem dogranie pełnej bitmapy ikony. */
 internal abstract class ExtraMeteoWidget(
     sizes: Set<DpSize>,
     private val withIcon: Boolean
 ) : GlanceAppWidget() {
-    override val sizeMode: SizeMode = SizeMode.Responsive(sizes)
+    override val sizeMode: SizeMode = SizeMode.Exact
 
     @Composable
     protected abstract fun Content(context: Context, d: ExtraWidgetData, size: DpSize)
@@ -228,8 +321,18 @@ internal abstract class ExtraMeteoWidget(
     @OptIn(ExperimentalCoroutinesApi::class)
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val repo = PreferencesRepository(context)
-        val initial = loadExtraData(context, repo.preferencesFlow.first(), withIcon)
-        val flow = repo.preferencesFlow.mapLatest { loadExtraData(context, it, withIcon) }
+        val initial = loadExtraData(context, repo.preferencesFlow.first(), withIcon, loadBitmaps = false)
+        val flow = repo.preferencesFlow
+            .distinctUntilChanged(::sameWidgetRelevantPrefs)
+            .flatMapLatest { prefs ->
+                flow {
+                    val fast = loadExtraData(context, prefs, withIcon, loadBitmaps = false)
+                    emit(fast)
+                    if (withIcon && fast.iconBitmap == null) {
+                        emit(loadExtraData(context, prefs, withIcon = true, loadBitmaps = true))
+                    }
+                }
+            }
         provideContent {
             val data by flow.collectAsState(initial)
             Content(context, data, LocalSize.current)
@@ -245,156 +348,394 @@ internal class MeteoAirWidget : ExtraMeteoWidget(
     @Composable
     override fun Content(context: Context, d: ExtraWidgetData, size: DpSize) {
         val small = size.width < 200.dp
-        val tall = size.height >= 180.dp
+        val showPm = size.height >= 115.dp
+        val roomy = size.height >= 175.dp
         val aqColor = cp(aqiColor(d.aqiIndex))
-        WidgetShell(context, d.bgRes, MobileTabId.WEATHER) {
+        WidgetShell(
+            context = context,
+            bgRes = d.bgRes,
+            tab = MobileTabId.WEATHER,
+            paddingH = if (small) 10 else 13,
+            paddingV = if (roomy) 11 else 9
+        ) {
             if (small) {
                 W(d.city, 11, COLOR_TEXT_MUTED)
                 Row(verticalAlignment = Alignment.Vertical.CenterVertically) {
-                    WIcon(d, 34)
-                    Spacer(GlanceModifier.width(6.dp))
-                    W("${d.temp}°", 28, bold = true)
+                    WIcon(d, 32)
+                    Spacer(GlanceModifier.width(5.dp))
+                    W("${d.temp}°", 26, bold = true)
+                }
+                if (showPm) {
+                    Spacer(GlanceModifier.defaultWeight())
+                    Box(
+                        modifier = GlanceModifier
+                            .fillMaxWidth()
+                            .cornerRadius(10.dp)
+                            .background(COLOR_PILL_BG)
+                            .padding(horizontal = 8.dp, vertical = 5.dp)
+                    ) {
+                        Column {
+                            W("PM2.5: ${if (d.pm25 != null) "${fmt1(d.pm25)} µg/m³" else "Brak"}", 9, COLOR_TEXT_SECONDARY)
+                            W("PM10: ${if (d.pm10 != null) "${fmt1(d.pm10)} µg/m³" else "Brak"}", 9, COLOR_TEXT_SECONDARY)
+                        }
+                    }
                 }
                 Spacer(GlanceModifier.defaultWeight())
                 W("Powietrze", 10, COLOR_TEXT_MUTED)
-                W(d.aqLabel, 14, aqColor, bold = true)
+                W(d.aqLabel, 13, aqColor, bold = true)
                 Spacer(GlanceModifier.height(4.dp))
                 AqiBar(d.aqiIndex)
+                Spacer(GlanceModifier.height(5.dp))
+                AlertInline(d, fontSize = 9, fullTitle = false)
             } else {
                 Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.Vertical.CenterVertically) {
                     W("MeteoRun · ${d.city}", 12, COLOR_BRAND_ACCENT, bold = true, modifier = GlanceModifier.defaultWeight())
+                    AlertInline(d, fontSize = 10, fullTitle = false)
+                    Spacer(GlanceModifier.width(6.dp))
                     RefreshButton()
                 }
-                Spacer(GlanceModifier.height(4.dp))
+                Spacer(GlanceModifier.defaultWeight())
                 Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.Vertical.CenterVertically) {
                     Column(modifier = GlanceModifier.defaultWeight()) {
                         Row(verticalAlignment = Alignment.Vertical.CenterVertically) {
-                            WIcon(d, 44)
-                            Spacer(GlanceModifier.width(6.dp))
-                            W("${d.temp}°", 32, bold = true)
+                            WIcon(d, if (roomy) 50 else 42)
+                            Spacer(GlanceModifier.width(7.dp))
+                            W("${d.temp}°", if (roomy) 36 else 30, bold = true)
                         }
-                        W(d.condText, 12, COLOR_TEXT_SECONDARY)
+                        W(d.condText, if (roomy) 12 else 11, COLOR_TEXT_SECONDARY)
                     }
                     Spacer(GlanceModifier.width(10.dp))
                     Column(modifier = GlanceModifier.defaultWeight()) {
                         W("Jakość powietrza", 10, COLOR_TEXT_MUTED)
-                        W(d.aqLabel, 18, aqColor, bold = true)
-                        if (d.aqiIndex != null) W("US EPA ${d.aqiIndex}", 11, COLOR_TEXT_SECONDARY)
-                        Spacer(GlanceModifier.height(4.dp))
+                        W(d.aqLabel, if (roomy) 17 else 15, aqColor, bold = true)
+                        W(
+                            text = if (d.aqiIndex != null) "US EPA ${d.aqiIndex}" else "Brak odczytu",
+                            size = 11,
+                            color = COLOR_TEXT_SECONDARY
+                        )
+                        Spacer(GlanceModifier.height(5.dp))
                         AqiBar(d.aqiIndex)
                     }
                 }
-                if (tall) {
-                    Spacer(GlanceModifier.height(10.dp))
+                if (showPm) {
+                    Spacer(GlanceModifier.defaultWeight())
                     Row(modifier = GlanceModifier.fillMaxWidth()) {
-                        Column(modifier = GlanceModifier.defaultWeight()) {
-                            W("PM2.5", 10, COLOR_TEXT_MUTED)
-                            W("${fmt1(d.pm25)} µg/m³", 14, bold = true)
+                        Box(
+                            modifier = GlanceModifier
+                                .defaultWeight()
+                                .cornerRadius(12.dp)
+                                .background(COLOR_PILL_BG)
+                                .padding(horizontal = 10.dp, vertical = if (roomy) 10.dp else 7.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.Vertical.CenterVertically) {
+                                Image(
+                                    provider = ImageProvider(R.drawable.ic_widget_air),
+                                    contentDescription = "PM2.5",
+                                    modifier = GlanceModifier.size(if (roomy) 20.dp else 17.dp)
+                                )
+                                Spacer(GlanceModifier.width(7.dp))
+                                Column {
+                                    W("PM2.5", 10, COLOR_TEXT_MUTED)
+                                    W(
+                                        text = if (d.pm25 != null) "${fmt1(d.pm25)} µg/m³" else "Brak danych",
+                                        size = if (d.pm25 != null) (if (roomy) 14 else 13) else 11,
+                                        color = if (d.pm25 != null) COLOR_TEXT_PRIMARY else COLOR_TEXT_MUTED,
+                                        bold = d.pm25 != null
+                                    )
+                                    if (d.pm25 != null) {
+                                        W(if (d.pm25 <= 15.0) "Niskie (≤15)" else "Podwyższone", 9, COLOR_TEXT_TELEMETRY)
+                                    }
+                                }
+                            }
                         }
-                        Column(modifier = GlanceModifier.defaultWeight()) {
-                            W("PM10", 10, COLOR_TEXT_MUTED)
-                            W("${fmt1(d.pm10)} µg/m³", 14, bold = true)
+                        Spacer(GlanceModifier.width(8.dp))
+                        Box(
+                            modifier = GlanceModifier
+                                .defaultWeight()
+                                .cornerRadius(12.dp)
+                                .background(COLOR_PILL_BG)
+                                .padding(horizontal = 10.dp, vertical = if (roomy) 10.dp else 7.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.Vertical.CenterVertically) {
+                                Image(
+                                    provider = ImageProvider(R.drawable.ic_widget_air),
+                                    contentDescription = "PM10",
+                                    modifier = GlanceModifier.size(if (roomy) 20.dp else 17.dp)
+                                )
+                                Spacer(GlanceModifier.width(7.dp))
+                                Column {
+                                    W("PM10", 10, COLOR_TEXT_MUTED)
+                                    W(
+                                        text = if (d.pm10 != null) "${fmt1(d.pm10)} µg/m³" else "Brak danych",
+                                        size = if (d.pm10 != null) (if (roomy) 14 else 13) else 11,
+                                        color = if (d.pm10 != null) COLOR_TEXT_PRIMARY else COLOR_TEXT_MUTED,
+                                        bold = d.pm10 != null
+                                    )
+                                    if (d.pm10 != null) {
+                                        W(if (d.pm10 <= 50.0) "W normie (≤50)" else "Przekroczenie", 9, COLOR_TEXT_TELEMETRY)
+                                    }
+                                }
+                            }
                         }
                     }
-                    Spacer(GlanceModifier.defaultWeight())
-                    W("Odczuwalna ${d.feels}° · wiatr ${d.windKph} km/h · wilg. ${d.humidity}%", 11, COLOR_TEXT_TELEMETRY)
-                } else {
-                    Spacer(GlanceModifier.defaultWeight())
                 }
             }
         }
     }
 }
 
-// ---------------------------------------------------------------- Pogoda mini
+// ---------------------------------------------------------------- Pogoda mini (mały, bez wiatru, z ostrzeżeniem!)
 internal class MeteoMiniWidget : ExtraMeteoWidget(
-    setOf(DpSize(60.dp, 60.dp), DpSize(110.dp, 110.dp), DpSize(250.dp, 110.dp)),
+    setOf(
+        DpSize(60.dp, 50.dp),
+        DpSize(120.dp, 50.dp),
+        DpSize(110.dp, 105.dp),
+        DpSize(220.dp, 60.dp),
+        DpSize(220.dp, 105.dp)
+    ),
     withIcon = true
 ) {
     @Composable
     override fun Content(context: Context, d: ExtraWidgetData, size: DpSize) {
-        val tiny = size.width < 90.dp
-        val wide = size.width >= 200.dp
-        WidgetShell(context, d.bgRes, MobileTabId.WEATHER, padding = if (tiny) 6 else 12) {
+        val tiny = size.width < 95.dp
+        val strip = !tiny && size.height < 90.dp
+        val wideTall = size.width >= 200.dp && size.height >= 90.dp
+        val padH = when {
+            tiny -> 6
+            strip -> 10
+            else -> 12
+        }
+        val padV = when {
+            tiny -> 6
+            strip -> 6
+            else -> 10
+        }
+        WidgetShell(context, d.bgRes, MobileTabId.WEATHER, paddingH = padH, paddingV = padV) {
             when {
                 tiny -> {
-                    WIcon(d, 28)
-                    W("${d.temp}°", 18, bold = true)
+                    Column(
+                        modifier = GlanceModifier.fillMaxSize(),
+                        horizontalAlignment = Alignment.Horizontal.CenterHorizontally,
+                        verticalAlignment = Alignment.Vertical.CenterVertically
+                    ) {
+                        WIcon(d, 26)
+                        Row(verticalAlignment = Alignment.Vertical.CenterVertically) {
+                            W("${d.temp}°", 16, bold = true)
+                            Spacer(GlanceModifier.width(4.dp))
+                            Box(modifier = GlanceModifier.size(7.dp).background(cp(d.rsoDot)).cornerRadius(4.dp)) {}
+                        }
+                    }
                 }
-                wide -> {
-                    Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.Vertical.CenterVertically) {
-                        WIcon(d, 52)
+                strip -> {
+                    // Kompaktowy pasek 2x1 / 3x1 / 4x1: ikona + temp + miasto/stan + ostrzeżenie (bez wiatru!)
+                    Row(
+                        modifier = GlanceModifier.fillMaxSize(),
+                        verticalAlignment = Alignment.Vertical.CenterVertically
+                    ) {
+                        WIcon(d, 34)
+                        Spacer(GlanceModifier.width(6.dp))
+                        W("${d.temp}°", 24, bold = true)
                         Spacer(GlanceModifier.width(8.dp))
-                        W("${d.temp}°", 38, bold = true)
-                        Spacer(GlanceModifier.width(12.dp))
                         Column(modifier = GlanceModifier.defaultWeight()) {
-                            W(d.city, 14, bold = true)
-                            W(d.condText, 12, COLOR_TEXT_SECONDARY)
-                            W("Odczuwalna ${d.feels}° · wiatr ${d.windKph} km/h", 11, COLOR_TEXT_TELEMETRY)
+                            W(d.city, 12, bold = true)
+                            AlertInline(d, fontSize = 10, fullTitle = size.width >= 200.dp)
+                        }
+                        if (size.width >= 180.dp) {
+                            RefreshButton()
+                        }
+                    }
+                }
+                wideTall -> {
+                    // Szerszy mini (np. 3x2 / 4x2): bez wiatru, z ostrzeżeniem!
+                    Row(
+                        modifier = GlanceModifier.fillMaxSize(),
+                        verticalAlignment = Alignment.Vertical.CenterVertically
+                    ) {
+                        WIcon(d, 46)
+                        Spacer(GlanceModifier.width(8.dp))
+                        W("${d.temp}°", 32, bold = true)
+                        Spacer(GlanceModifier.width(10.dp))
+                        Column(modifier = GlanceModifier.defaultWeight()) {
+                            W(d.city, 13, bold = true)
+                            W("${d.condText} · odcz. ${d.feels}°", 11, COLOR_TEXT_SECONDARY)
+                            Spacer(GlanceModifier.height(3.dp))
+                            AlertInline(d, fontSize = 11, fullTitle = true)
                         }
                         RefreshButton()
                     }
                 }
                 else -> {
-                    W(d.city, 11, COLOR_TEXT_MUTED)
-                    Row(verticalAlignment = Alignment.Vertical.CenterVertically) {
-                        WIcon(d, 38)
-                        Spacer(GlanceModifier.width(6.dp))
-                        W("${d.temp}°", 32, bold = true)
+                    // Kwadratowy mini (2x2): miasto, ikona + temp, stan i pasek ostrzeżenia (bez wiatru!)
+                    Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.Vertical.CenterVertically) {
+                        W(d.city, 11, COLOR_TEXT_MUTED, modifier = GlanceModifier.defaultWeight())
+                        Box(modifier = GlanceModifier.size(7.dp).background(cp(d.rsoDot)).cornerRadius(4.dp)) {}
                     }
+                    Row(verticalAlignment = Alignment.Vertical.CenterVertically) {
+                        WIcon(d, 34)
+                        Spacer(GlanceModifier.width(6.dp))
+                        W("${d.temp}°", 28, bold = true)
+                    }
+                    W(d.condText, 11, COLOR_TEXT_SECONDARY, maxLines = 1)
                     Spacer(GlanceModifier.defaultWeight())
-                    W(d.condText, 12, COLOR_TEXT_SECONDARY, maxLines = 2)
+                    AlertInline(d, fontSize = 10, fullTitle = false)
                 }
             }
         }
     }
 }
 
-// ---------------------------------------------------------------- Biegacz: okno biegowe
+// ---------------------------------------------------------------- Biegacz: okno biegowe (spójne z Centrum Biegacza!)
 internal class MeteoRunWindowWidget : ExtraMeteoWidget(
     setOf(DpSize(110.dp, 110.dp), DpSize(250.dp, 110.dp), DpSize(250.dp, 200.dp)),
-    withIcon = false
+    withIcon = true
 ) {
     @Composable
     override fun Content(context: Context, d: ExtraWidgetData, size: DpSize) {
         val small = size.width < 200.dp
-        val tall = size.height >= 170.dp
+        val tall = size.height >= 128.dp
+        val scColor = cp(d.runner.scoreColor)
         WidgetShell(context, d.bgRes, MobileTabId.SPORT) {
             if (small) {
-                W("Okno biegowe", 11, COLOR_BRAND_ACCENT, bold = true)
-                Spacer(GlanceModifier.height(4.dp))
-                W(d.bestWindowTime, 17, bold = true, maxLines = 2)
+                Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.Vertical.CenterVertically) {
+                    Image(
+                        provider = ImageProvider(R.drawable.ic_widget_runner),
+                        contentDescription = "Okno biegowe",
+                        modifier = GlanceModifier.size(14.dp)
+                    )
+                    Spacer(GlanceModifier.width(4.dp))
+                    W("Okno bieg.", 10, COLOR_BRAND_ACCENT, bold = true, modifier = GlanceModifier.defaultWeight())
+                    if (d.runner.score != null) {
+                        W(d.runner.scoreText, 10, scColor, bold = true)
+                    }
+                }
+                Spacer(GlanceModifier.height(6.dp))
+                Row(verticalAlignment = Alignment.Vertical.CenterVertically) {
+                    Image(
+                        provider = ImageProvider(R.drawable.ic_widget_clock),
+                        contentDescription = "Godzina",
+                        modifier = GlanceModifier.size(16.dp)
+                    )
+                    Spacer(GlanceModifier.width(5.dp))
+                    W(d.runner.windowTime, 15, bold = true, maxLines = 1)
+                }
+                W(d.runner.statusBadge, 10, scColor, bold = true)
+                Spacer(GlanceModifier.height(6.dp))
+                Box(
+                    modifier = GlanceModifier
+                        .fillMaxWidth()
+                        .cornerRadius(10.dp)
+                        .background(COLOR_PILL_BG)
+                        .padding(horizontal = 7.dp, vertical = 5.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.Vertical.CenterVertically) {
+                        WIcon(d, 22)
+                        Spacer(GlanceModifier.width(5.dp))
+                        W("${d.temp}° · ${d.windKph} km/h", 10, COLOR_TEXT_SECONDARY)
+                    }
+                }
                 Spacer(GlanceModifier.defaultWeight())
-                W("${d.temp}°C · ${d.windKph} km/h", 11, COLOR_TEXT_SECONDARY)
+                AlertInline(d, fontSize = 9, fullTitle = false)
             } else {
                 Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.Vertical.CenterVertically) {
-                    W("MeteoRun · Najlepsze okno na bieg", 12, COLOR_BRAND_ACCENT, bold = true, modifier = GlanceModifier.defaultWeight())
+                    Image(
+                        provider = ImageProvider(R.drawable.ic_widget_runner),
+                        contentDescription = "Biegacz",
+                        modifier = GlanceModifier.size(15.dp)
+                    )
+                    Spacer(GlanceModifier.width(5.dp))
+                    W("MeteoRun · Okno biegowe", 12, COLOR_BRAND_ACCENT, bold = true, modifier = GlanceModifier.defaultWeight())
+                    ScorePill(d.runner)
+                    Spacer(GlanceModifier.width(3.dp))
                     RefreshButton()
                 }
-                Spacer(GlanceModifier.height(4.dp))
-                Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.Vertical.CenterVertically) {
-                    Column(modifier = GlanceModifier.defaultWeight()) {
-                        W(d.bestWindowTime, 24, bold = true, maxLines = 2)
-                        if (d.bestWindowNote.isNotEmpty()) W(d.bestWindowNote, 12, COLOR_TEXT_SECONDARY, maxLines = 2)
-                    }
-                    Spacer(GlanceModifier.width(8.dp))
-                    Column(horizontalAlignment = Alignment.Horizontal.End) {
-                        W("${d.temp}°C", 22, bold = true)
-                        W("${d.windKph} km/h", 12, COLOR_TEXT_SECONDARY)
+                Spacer(GlanceModifier.height(6.dp))
+                val roomy = size.height >= 185.dp
+                Box(
+                    modifier = GlanceModifier
+                        .fillMaxWidth()
+                        .cornerRadius(12.dp)
+                        .background(COLOR_PILL_BG)
+                        .padding(horizontal = 10.dp, vertical = if (roomy) 8.dp else 5.dp)
+                ) {
+                    Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.Vertical.CenterVertically) {
+                        Image(
+                            provider = ImageProvider(R.drawable.ic_widget_clock),
+                            contentDescription = "Najlepsze okno",
+                            modifier = GlanceModifier.size(if (roomy) 22.dp else 18.dp)
+                        )
+                        Spacer(GlanceModifier.width(7.dp))
+                        Column(modifier = GlanceModifier.defaultWeight()) {
+                            W(d.runner.statusBadge, if (roomy) 11 else 10, scColor, bold = true)
+                            W(d.runner.windowTime, if (roomy) 16 else 14, COLOR_TEXT_PRIMARY, bold = true)
+                            if (roomy) {
+                                W(d.runner.windowNote, 10, COLOR_TEXT_TELEMETRY, maxLines = 1)
+                            }
+                        }
+                        Spacer(GlanceModifier.width(8.dp))
+                        Column(horizontalAlignment = Alignment.Horizontal.End) {
+                            WIcon(d, if (roomy) 26 else 22)
+                            W("${d.temp}°C", if (roomy) 13 else 12, COLOR_TEXT_PRIMARY, bold = true)
+                        }
                     }
                 }
-                if (tall) {
-                    Spacer(GlanceModifier.height(10.dp))
-                    W("Teraz: ${d.condText}", 12, COLOR_TEXT_SECONDARY)
-                    W("Odczuwalna ${d.feels}° · wilgotność ${d.humidity}%", 11, COLOR_TEXT_TELEMETRY)
-                    Spacer(GlanceModifier.defaultWeight())
-                    Row(verticalAlignment = Alignment.Vertical.CenterVertically) {
-                        Box(modifier = GlanceModifier.size(8.dp).background(d.rsoDot).cornerRadius(4.dp)) {}
+                if (roomy) {
+                    Spacer(GlanceModifier.height(8.dp))
+                    Row(modifier = GlanceModifier.fillMaxWidth()) {
+                        MetricPill(
+                            iconRes = R.drawable.ic_widget_thermo,
+                            contentDesc = "Odczuwalna",
+                            label = "Odczuw.",
+                            value = "${d.feels}°C",
+                            modifier = GlanceModifier.defaultWeight()
+                        )
                         Spacer(GlanceModifier.width(6.dp))
-                        W("Ostrzeżenia: ${d.rsoBadge}", 11, COLOR_TEXT_MUTED)
+                        MetricPill(
+                            iconRes = R.drawable.ic_weather_wind,
+                            contentDesc = "Wiatr",
+                            label = "Wiatr",
+                            value = "${d.windKph} km/h",
+                            modifier = GlanceModifier.defaultWeight()
+                        )
+                        Spacer(GlanceModifier.width(6.dp))
+                        MetricPill(
+                            iconRes = R.drawable.ic_weather_humidity,
+                            contentDesc = "Wilgotność",
+                            label = "Wilg.",
+                            value = "${d.humidity}%",
+                            modifier = GlanceModifier.defaultWeight()
+                        )
                     }
+                    Spacer(GlanceModifier.defaultWeight())
+                    AlertInline(d, fontSize = 11, fullTitle = true)
                 } else {
                     Spacer(GlanceModifier.defaultWeight())
+                    Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.Vertical.CenterVertically) {
+                        Image(
+                            provider = ImageProvider(R.drawable.ic_widget_thermo),
+                            contentDescription = "Odczuwalna",
+                            modifier = GlanceModifier.size(12.dp)
+                        )
+                        Spacer(GlanceModifier.width(2.dp))
+                        W("${d.feels}°", 10, COLOR_TEXT_TELEMETRY)
+                        Spacer(GlanceModifier.width(7.dp))
+                        Image(
+                            provider = ImageProvider(R.drawable.ic_weather_wind),
+                            contentDescription = "Wiatr",
+                            modifier = GlanceModifier.size(12.dp)
+                        )
+                        Spacer(GlanceModifier.width(2.dp))
+                        W("${d.windKph} km/h", 10, COLOR_TEXT_TELEMETRY)
+                        Spacer(GlanceModifier.width(7.dp))
+                        Image(
+                            provider = ImageProvider(R.drawable.ic_weather_humidity),
+                            contentDescription = "Wilgotność",
+                            modifier = GlanceModifier.size(12.dp)
+                        )
+                        Spacer(GlanceModifier.width(2.dp))
+                        W("${d.humidity}%", 10, COLOR_TEXT_TELEMETRY)
+                        Spacer(GlanceModifier.defaultWeight())
+                        AlertInline(d, fontSize = 10, fullTitle = false)
+                    }
                 }
             }
         }
@@ -409,39 +750,73 @@ internal class MeteoRunWeekWidget : ExtraMeteoWidget(
     @Composable
     override fun Content(context: Context, d: ExtraWidgetData, size: DpSize) {
         val small = size.width < 200.dp
-        val tall = size.height >= 170.dp
+        val tall = size.height >= 125.dp
         WidgetShell(context, d.bgRes, MobileTabId.SPORT) {
             if (small) {
-                W("Ten tydzień", 11, COLOR_BRAND_ACCENT, bold = true)
+                Row(verticalAlignment = Alignment.Vertical.CenterVertically) {
+                    Image(
+                        provider = ImageProvider(R.drawable.ic_widget_calendar),
+                        contentDescription = "Ten tydzień",
+                        modifier = GlanceModifier.size(13.dp)
+                    )
+                    Spacer(GlanceModifier.width(4.dp))
+                    W("Ten tydzień", 11, COLOR_BRAND_ACCENT, bold = true)
+                }
                 Spacer(GlanceModifier.defaultWeight())
-                W("${d.weeklyKm} km", 26, bold = true)
-                W("${d.weeklyRuns} biegów", 12, COLOR_TEXT_SECONDARY)
+                W("${d.weeklyKm} km", 24, bold = true)
+                W("${d.weeklyRuns} biegów", 11, COLOR_TEXT_SECONDARY)
             } else {
                 Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.Vertical.CenterVertically) {
+                    Image(
+                        provider = ImageProvider(R.drawable.ic_widget_calendar),
+                        contentDescription = "Ten tydzień",
+                        modifier = GlanceModifier.size(15.dp)
+                    )
+                    Spacer(GlanceModifier.width(5.dp))
                     W("MeteoRun · Ten tydzień", 12, COLOR_BRAND_ACCENT, bold = true, modifier = GlanceModifier.defaultWeight())
+                    ScorePill(d.runner)
+                    Spacer(GlanceModifier.width(3.dp))
                     RefreshButton()
                 }
                 Spacer(GlanceModifier.height(6.dp))
                 Row(modifier = GlanceModifier.fillMaxWidth()) {
                     Column(modifier = GlanceModifier.defaultWeight()) {
                         W("Dystans", 10, COLOR_TEXT_MUTED)
-                        W("${d.weeklyKm} km", 26, bold = true)
+                        W("${d.weeklyKm} km", 22, bold = true)
                     }
                     Column(modifier = GlanceModifier.defaultWeight()) {
                         W("Biegi", 10, COLOR_TEXT_MUTED)
-                        W("${d.weeklyRuns}", 26, bold = true)
+                        W("${d.weeklyRuns}", 22, bold = true)
                     }
                     if (tall || size.width >= 270.dp) {
                         Column(modifier = GlanceModifier.defaultWeight()) {
                             W("Średnio", 10, COLOR_TEXT_MUTED)
-                            W("${d.avgKm} km", 26, bold = true)
+                            W("${d.avgKm} km", 22, bold = true)
                         }
                     }
                 }
                 if (tall) {
-                    Spacer(GlanceModifier.defaultWeight())
-                    W("Najlepsze okno dziś: ${d.bestWindowTime}", 12, COLOR_TEXT_SECONDARY, maxLines = 2)
-                    W("${d.temp}°C · ${d.condText} · wiatr ${d.windKph} km/h", 11, COLOR_TEXT_TELEMETRY)
+                    Spacer(GlanceModifier.height(8.dp))
+                    Box(
+                        modifier = GlanceModifier
+                            .fillMaxWidth()
+                            .cornerRadius(12.dp)
+                            .background(COLOR_PILL_BG)
+                            .padding(horizontal = 10.dp, vertical = 7.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.Vertical.CenterVertically) {
+                            Image(
+                                provider = ImageProvider(R.drawable.ic_widget_clock),
+                                contentDescription = "Okno biegowe",
+                                modifier = GlanceModifier.size(16.dp)
+                            )
+                            Spacer(GlanceModifier.width(6.dp))
+                            Column(modifier = GlanceModifier.defaultWeight()) {
+                                W("Okno dziś: ${d.runner.windowTime} · ${d.runner.statusBadge}", 11, COLOR_TEXT_PRIMARY, bold = true)
+                                W("${d.temp}°C · ${d.condText} · wiatr ${d.windKph} km/h", 10, COLOR_TEXT_TELEMETRY)
+                            }
+                        }
+                    }
                 } else {
                     Spacer(GlanceModifier.defaultWeight())
                 }

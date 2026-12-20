@@ -1063,10 +1063,15 @@ private fun AppearanceSettingsTab(
                         prefs.lastWeatherRsoLevel,
                         prefs.lastWeatherRsoUpcoming
                     )
-                    val previewStatusText = if (prefs.lastWeatherRsoLevel == 0) {
-                        "Brak aktywnych alertów"
-                    } else {
-                        "$previewBadge · ${prefs.lastWeatherRsoTitle.ifBlank { "Alert" }}"
+                    val previewStatusText = when (prefs.lastWeatherRsoLevel) {
+                        0 -> "Brak aktywnych alertów"
+                        WidgetAlertHelper.LEVEL_RCB -> {
+                            val clean = com.example.data.network.RsoService
+                                .stripRedundantRcbPrefix(prefs.lastWeatherRsoTitle)
+                                .ifBlank { "Alert RCB" }
+                            "$previewBadge · $clean"
+                        }
+                        else -> "$previewBadge · ${prefs.lastWeatherRsoTitle.ifBlank { "Alert" }}"
                     }
                     Box(
                         modifier = Modifier

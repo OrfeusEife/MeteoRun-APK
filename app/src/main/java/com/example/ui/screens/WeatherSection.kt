@@ -3,6 +3,7 @@ package com.example.ui.screens
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -106,7 +107,9 @@ fun WeatherSection(
     onRetryWeather: () -> Unit,
     modifier: Modifier = Modifier,
     rsoAlerts: List<RegionalAlert> = emptyList(),
-    rsoComplete: Boolean = false
+    rsoNotices: List<RegionalAlert> = emptyList(),
+    rsoComplete: Boolean = false,
+    onOpenAlert: ((String, String) -> Unit)? = null
 ) {
     val palette = LocalMeteoTheme.current
 
@@ -186,7 +189,7 @@ fun WeatherSection(
                 onMoveDown = { onMoveMainWidget(idx, 1) }
             ) {
                 when (widgetId) {
-                    WeatherMainWidgetId.HERO -> WeatherHeroCard(weather, iconMode, rsoAlerts, rsoComplete)
+                    WeatherMainWidgetId.HERO -> WeatherHeroCard(weather, iconMode, rsoAlerts, rsoNotices, rsoComplete, onOpenAlert)
                     WeatherMainWidgetId.HOURLY -> WeatherHourlyCard(upcomingHours.take(14), iconMode)
                     WeatherMainWidgetId.DAILY -> WeatherDailyCard(
                         days = weather.forecastDays,
@@ -211,7 +214,9 @@ private fun WeatherHeroCard(
     weather: WeatherApiResponse,
     iconMode: IconSetMode,
     rsoAlerts: List<RegionalAlert> = emptyList(),
-    rsoComplete: Boolean = false
+    rsoNotices: List<RegionalAlert> = emptyList(),
+    rsoComplete: Boolean = false,
+    onOpenAlert: ((String, String) -> Unit)? = null
 ) {
     val palette = LocalMeteoTheme.current
     val cur = weather.current
@@ -281,21 +286,29 @@ private fun WeatherHeroCard(
 
         Spacer(Modifier.height(14.dp))
 
-        // Warning Status Bar (spójny z mapą RSO i widżetem na pulpicie — uwzględnia aktywne i nadchodzące alerty)
-        val alertStatus = remember(weather, rsoAlerts, rsoComplete) {
-            WidgetAlertHelper.resolve(weather, rsoAlerts, System.currentTimeMillis(), rsoComplete)
+        // Warning Status Bar (spójny z mapą RSO i widżetem na pulpicie — uwzględnia aktywne i nadchodzące alerty, w tym RCB)
+        val alertStatus = remember(weather, rsoAlerts, rsoNotices, rsoComplete) {
+            WidgetAlertHelper.resolve(weather, rsoAlerts, System.currentTimeMillis(), rsoComplete, rsoNotices)
         }
         val dotColor = WidgetAlertHelper.dotColorForLevel(alertStatus.level)
+        val isRcbAlert = alertStatus.level == WidgetAlertHelper.LEVEL_RCB
         val badgeTone = when (alertStatus.level) {
-            3 -> "danger"
+            WidgetAlertHelper.LEVEL_RCB, 3 -> "bad"
             2, 1 -> "warn"
             4 -> "info"
             else -> "neutral"
         }
 
         MeteoSubcard(
-            modifier = Modifier.fillMaxWidth(),
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(
+                    if (alertStatus.level != 0 && onOpenAlert != null) {
+                        Modifier.clickable { onOpenAlert("", alertStatus.title) }
+                    } else Modifier
+                ),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+            borderColorOverride = if (isRcbAlert || alertStatus.level == 3) palette.statusDanger else null
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),

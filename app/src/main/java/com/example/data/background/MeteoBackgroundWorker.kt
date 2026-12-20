@@ -66,7 +66,8 @@ data class BackgroundPushCandidate(
     val alertKey: String? = null,
     val alertTitle: String? = null,
     val noticeTitle: String? = null,
-    val noticeMessage: String? = null
+    val noticeMessage: String? = null,
+    val isRcb: Boolean = false
 )
 
 object MeteoBackgroundEvaluator {
@@ -93,38 +94,54 @@ object MeteoBackgroundEvaluator {
         val countryNorm = loc.country.lowercase(Locale.ROOT).trim()
         val isPoland = countryNorm.isBlank() || countryNorm.contains("poland") || countryNorm.contains("polska")
 
-        // 0. Alerty RCB i pozostałe komunikaty RSO (bezpieczeństwo, hydrologia, woda pitna...) dla tej lokalizacji
+        // 0. Najwyższy priorytet: aktywne alerty RCB / bezpieczeństwa z obu list (alerts + notices)
         if (isPoland) {
             val rcbProvince = RsoService.resolveLocationVoivodeship(loc)
             if (rcbProvince != null) {
-                val top = RsoService.filterAlertsForLocation(rsoNotices, loc)
-                    .filter {
-                        RsoService.isNoticeCurrent(it, nowTick) &&
-                            !RsoService.isSecurityAllClear(it) &&
-                            (it.isRsoAlarm || it.category == RegionalAlertCategory.SECURITY ||
-                                it.severity.rank >= RegionalAlertSeverity.MEDIUM.rank)
-                    }
+                val combinedRcb = RsoService.mergeAlertsAndRcbNotices(rsoAlerts, rsoNotices, nowTick)
+                val topRcb = RsoService.filterAlertsForLocation(combinedRcb, loc)
+                    .filter { RsoService.isActiveRcbAlarm(it, nowTick) }
                     .sortedWith(
                         compareByDescending<RegionalAlert> { it.category == RegionalAlertCategory.SECURITY }
+                            .thenByDescending { RsoService.isAlertOngoing(it, nowTick) }
                             .thenByDescending { it.isRsoAlarm }
-                            .thenByDescending { it.severity.rank }
                     )
                     .firstOrNull()
-                if (top != null) {
-                    val security = top.category == RegionalAlertCategory.SECURITY
-                    val isRcb = security || top.isRsoAlarm
-                    val body = listOf(top.shortcut, top.content).filter { it.isNotBlank() }.joinToString("\n\n")
+                if (topRcb != null) {
+                    val cleanTitle = RsoService.stripRedundantRcbPrefix(topRcb.title).ifBlank { topRcb.title }
                     return BackgroundPushCandidate(
-                        signature = "rcb:${top.id}:${rcbProvince.wire}",
-                        title = (if (isRcb) "Alert RCB" else "Komunikat RSO") + " · $city",
-                        message = top.title,
+                        signature = "rcb:${topRcb.id}:${rcbProvince.wire}",
+                        title = "Alert RCB · $city",
+                        message = cleanTitle,
                         severity = NotificationSeverity.DANGER,
                         urgent = true,
                         targetTab = MobileTabId.WARNINGS,
-                        alertKey = top.id.takeIf { security },
-                        alertTitle = top.title.takeIf { security },
-                        noticeTitle = if (security) null else top.title,
-                        noticeMessage = if (security) null else body.take(1200).ifBlank { top.title }
+                        alertKey = topRcb.id,
+                        alertTitle = topRcb.title,
+                        isRcb = true
+                    )
+                }
+
+                // 0b. Pozostałe pilne komunikaty RSO (hydrologia, woda pitna itp. ≥ MEDIUM)
+                val topNotice = RsoService.filterAlertsForLocation(rsoNotices, loc)
+                    .filter {
+                        RsoService.isNoticeCurrent(it, nowTick) &&
+                            !RsoService.isSecurityAllClear(it) &&
+                            it.severity.rank >= RegionalAlertSeverity.MEDIUM.rank
+                    }
+                    .sortedByDescending { it.severity.rank }
+                    .firstOrNull()
+                if (topNotice != null) {
+                    val body = listOf(topNotice.shortcut, topNotice.content).filter { it.isNotBlank() }.joinToString("\n\n")
+                    return BackgroundPushCandidate(
+                        signature = "rson:${topNotice.id}:${rcbProvince.wire}",
+                        title = "Komunikat RSO · $city",
+                        message = topNotice.title,
+                        severity = NotificationSeverity.DANGER,
+                        urgent = true,
+                        targetTab = MobileTabId.WARNINGS,
+                        noticeTitle = topNotice.title,
+                        noticeMessage = body.take(1200).ifBlank { topNotice.title }
                     )
                 }
             }
@@ -376,18 +393,20 @@ class MeteoBackgroundWorker(
                     RunnerMath.findBestRunningWindow(
                         hours = allHours,
                         days = weather.forecastDays,
-                        aqi = cur.airQuality?.pm25?.toInt() ?: 1,
+                        aqi = cur.airQuality?.usEpaIndex ?: 1,
                         fallbackChance = today?.day?.dailyChanceOfRain ?: 0,
                         fallbackTotalMm = today?.day?.totalprecipMm ?: 0.0
                     ).text
                 } else "17:00 – 19:00"
 
                 val rsoAlerts = rso?.alerts.orEmpty()
+                val rsoNotices = rso?.notices.orEmpty()
                 val alertStatus = WidgetAlertHelper.resolve(
-                    weather,
-                    rsoAlerts,
-                    System.currentTimeMillis(),
-                    sourcesComplete = rso?.rsoLoaded == true && rso.imgwLoaded
+                    weather = weather,
+                    rsoAlerts = rsoAlerts,
+                    nowMs = System.currentTimeMillis(),
+                    sourcesComplete = rso?.rsoLoaded == true && rso.imgwLoaded,
+                    rsoNotices = rsoNotices
                 )
 
                 prefsRepo.saveWeatherWidgetSnapshot(
@@ -411,8 +430,12 @@ class MeteoBackgroundWorker(
                 MeteoWidgetUpdater.updateAllWidgets(applicationContext)
             }
 
-            val warningLabel = rso?.alerts?.let { alerts ->
-                MeteoSystemNotifier.extractActiveWarningShortLabel(weather, alerts)
+            val warningLabel = rso?.let { res ->
+                MeteoSystemNotifier.extractActiveWarningShortLabel(
+                    weather = weather,
+                    rsoAlerts = res.alerts,
+                    rsoNotices = res.notices
+                )
             }
 
             if (prefs.ongoingStatusEnabled || prefs.statusBarTempEnabled) {
@@ -444,7 +467,8 @@ class MeteoBackgroundWorker(
 
                 if (candidate != null) {
                     val now = System.currentTimeMillis()
-                    val cooldownExpired = (now - prefs.lastPushTimestampMs) >= 3 * 3_600_000L
+                    val cooldownMs = if (candidate.isRcb) 1 * 3_600_000L else 3 * 3_600_000L
+                    val cooldownExpired = (now - prefs.lastPushTimestampMs) >= cooldownMs
                     if (candidate.signature != prefs.lastPushSignature || cooldownExpired) {
                         val repo = MeteoLocalRepository(AppDatabase.getInstance(applicationContext))
                         repo.pushNotification(
@@ -471,7 +495,8 @@ class MeteoBackgroundWorker(
                             alertKey = candidate.alertKey,
                             alertTitle = candidate.alertTitle,
                             noticeTitle = candidate.noticeTitle,
-                            noticeMessage = candidate.noticeMessage
+                            noticeMessage = candidate.noticeMessage,
+                            isRcb = candidate.isRcb
                         )
                         prefsRepo.saveLastPushRecord(candidate.signature, now)
                     }

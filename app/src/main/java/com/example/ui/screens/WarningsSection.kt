@@ -107,7 +107,7 @@ fun WarningsSection(
     val regionalMeteoAlerts = remember(rsoState.alerts, loc, activeProvince, isPoland, nowTick) {
         if (!isPoland || activeProvince == null) emptyList()
         else RsoService.resolveAlertsForLocation(rsoState.alerts, loc, nowTick)
-            .filter { it.category != RegionalAlertCategory.SECURITY }
+            .filter { it.category != RegionalAlertCategory.SECURITY && !it.isRsoAlarm }
     }
 
     val foreignAlerts = remember(weather, loc, isPoland) {

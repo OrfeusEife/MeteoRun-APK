@@ -30,6 +30,12 @@ object WeatherCacheStore {
 
     private val ioLock = Any()
 
+    @Volatile
+    private var memWeatherRecord: CachedWeatherRecord? = null
+
+    @Volatile
+    private var memWeatherStamp: Pair<Long, Long> = -1L to -1L
+
     private val weatherAdapter by lazy {
         BackupManager.moshi.adapter(CachedWeatherRecord::class.java)
     }
@@ -75,11 +81,23 @@ object WeatherCacheStore {
     fun readWeather(context: Context): CachedWeatherRecord? {
         synchronized(ioLock) {
             val file = File(context.applicationContext.filesDir, WEATHER_CACHE_FILE)
-            if (!file.exists()) return null
-            return runCatching {
+            if (!file.exists()) {
+                memWeatherRecord = null
+                memWeatherStamp = -1L to -1L
+                return null
+            }
+            val stamp = file.lastModified() to file.length()
+            val cached = memWeatherRecord
+            if (cached != null && stamp == memWeatherStamp) {
+                return cached
+            }
+            val parsed = runCatching {
                 val json = file.readText(Charsets.UTF_8)
                 weatherAdapter.fromJson(json)
             }.getOrNull()
+            memWeatherRecord = parsed
+            memWeatherStamp = stamp
+            return parsed
         }
     }
 
@@ -108,6 +126,8 @@ object WeatherCacheStore {
                     target.writeText(tmp.readText(Charsets.UTF_8), Charsets.UTF_8)
                     tmp.delete()
                 }
+                memWeatherRecord = record
+                memWeatherStamp = target.lastModified() to target.length()
             }
         }
     }

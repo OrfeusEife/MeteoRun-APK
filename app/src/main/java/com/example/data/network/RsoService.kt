@@ -406,6 +406,28 @@ object RsoService {
             .containsMatchIn(normalizePl("${alert.title} ${alert.shortcut}"))
     }
 
+    fun isRcbAlert(alert: RegionalAlert): Boolean =
+        alert.isRsoAlarm || alert.category == RegionalAlertCategory.SECURITY
+
+    fun isActiveRcbAlarm(alert: RegionalAlert, nowMs: Long = System.currentTimeMillis()): Boolean =
+        isRcbAlert(alert) && !isSecurityAllClear(alert) && isNoticeCurrent(alert, nowMs)
+
+    fun stripRedundantRcbPrefix(title: String): String =
+        title.replace(Regex("^\\s*(?:alert\\s+rcb|komunikat\\s+rcb)\\s*[:\\-–·]?\\s*", RegexOption.IGNORE_CASE), "")
+            .trim()
+
+    /** Łączy listę alertów meteo/powietrznych z aktywnymi alertami RCB/bezpieczeństwa z listy komunikatów. */
+    fun mergeAlertsAndRcbNotices(
+        rsoAlerts: List<RegionalAlert>,
+        rsoNotices: List<RegionalAlert>,
+        nowMs: Long = System.currentTimeMillis()
+    ): List<RegionalAlert> {
+        if (rsoNotices.isEmpty()) return rsoAlerts
+        val rcbFromNotices = rsoNotices.filter { isActiveRcbAlarm(it, nowMs) }
+        if (rcbFromNotices.isEmpty()) return rsoAlerts
+        return (rcbFromNotices + rsoAlerts).distinctBy { it.id }
+    }
+
     fun isNoticeCurrent(alert: RegionalAlert, nowMs: Long = System.currentTimeMillis()): Boolean {
         if (alert.validTo.isBlank() || alert.validTo.startsWith("9999-")) return true
         val ts = parsePlDateTime(alert.validTo)
@@ -469,12 +491,15 @@ object RsoService {
             else -> RegionalAlertCategory.GENERAL
         }
 
+        val isAllClear = Regex("zakonczen|zakonczyl|odwolan|koniec alarmu")
+            .containsMatchIn(normalizePl("${item.title} ${item.shortcut}"))
+        val isRcb = item.rsoAlarm == "1" || category == RegionalAlertCategory.SECURITY
+
         val severity = when {
-            item.rsoAlarm == "1" || degree == 3 -> when (degree) {
-                1 -> RegionalAlertSeverity.LOW
-                2 -> RegionalAlertSeverity.MEDIUM
-                else -> RegionalAlertSeverity.HIGH
-            }
+            isRcb && isAllClear -> RegionalAlertSeverity.INFO
+            // Każdy aktywny alert RCB / bezpieczeństwa ma najwyższy priorytet ostrzeżenia.
+            isRcb -> RegionalAlertSeverity.HIGH
+            degree == 3 -> RegionalAlertSeverity.HIGH
             degree == 2 -> RegionalAlertSeverity.MEDIUM
             degree == 1 || category == RegionalAlertCategory.METEO || category == RegionalAlertCategory.AIR -> RegionalAlertSeverity.LOW
             else -> RegionalAlertSeverity.INFO
@@ -850,10 +875,12 @@ object RsoService {
                     if (rso.isRsoAlarm) matchedRsoAlarm = true
                 }
             }
+            val isMergedRcb = matchedRsoAlarm || imgw.isRsoAlarm
             merged.add(
                 imgw.copy(
                     source = if (matchedRso) "RSO + IMGW" else imgw.source,
-                    isRsoAlarm = matchedRsoAlarm || imgw.isRsoAlarm
+                    isRsoAlarm = isMergedRcb,
+                    severity = if (isMergedRcb && !isSecurityAllClear(imgw)) RegionalAlertSeverity.HIGH else imgw.severity
                 )
             )
         }
@@ -897,6 +924,9 @@ object RsoService {
 
         val winnerByKey = mutableMapOf<String, RegionalAlert>()
         fun pickBetter(curr: RegionalAlert, cand: RegionalAlert): RegionalAlert {
+            val currRcb = isActiveRcbAlarm(curr, nowMs)
+            val candRcb = isActiveRcbAlarm(cand, nowMs)
+            if (currRcb != candRcb) return if (candRcb) cand else curr
             val currOn = isAlertOngoing(curr, nowMs)
             val candOn = isAlertOngoing(cand, nowMs)
             if (currOn != candOn) return if (candOn) cand else curr
@@ -939,6 +969,9 @@ object RsoService {
         }
 
         return deduped.sortedWith { a, b ->
+            val aRcb = if (isActiveRcbAlarm(a, nowMs)) 1 else 0
+            val bRcb = if (isActiveRcbAlarm(b, nowMs)) 1 else 0
+            if (aRcb != bRcb) return@sortedWith bRcb - aRcb
             val aOn = if (isAlertOngoing(a, nowMs)) 1 else 0
             val bOn = if (isAlertOngoing(b, nowMs)) 1 else 0
             if (aOn != bOn) return@sortedWith bOn - aOn
@@ -1047,7 +1080,8 @@ object RsoService {
             }
         }
         return grouped.mapValues { (_, list) ->
-            val maxSev = list.maxByOrNull { it.severity.rank }?.severity
+            val hasActiveRcb = list.any { isActiveRcbAlarm(it) }
+            val maxSev = if (hasActiveRcb) RegionalAlertSeverity.HIGH else list.maxByOrNull { it.severity.rank }?.severity
             ProvinceAlertSummary(count = list.size, maxSeverity = maxSev, alerts = list)
         }
     }

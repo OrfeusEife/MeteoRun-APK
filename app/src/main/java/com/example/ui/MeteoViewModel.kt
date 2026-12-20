@@ -259,7 +259,7 @@ class MeteoViewModel(application: Application) : AndroidViewModel(application) {
 
         val (metrics, trend) = TrainingLoad.calculateRunalyzeAnalysis(core.runs, core.prefs.profile)
         val weeklyModel = TrainingLoad.calculateWeeklyTrainingModel(core.runs, core.prefs.profile)
-        val badge = computeAlertBadge(liveWeather, resolvedAlerts, wState.nowTick)
+        val badge = computeAlertBadge(liveWeather, resolvedAlerts, wState.rsoState.notices, wState.nowTick)
 
         MeteoUiState(
             prefs = core.prefs,
@@ -435,6 +435,7 @@ class MeteoViewModel(application: Application) : AndroidViewModel(application) {
     private fun computeAlertBadge(
         weather: WeatherApiResponse?,
         alerts: List<com.example.model.RegionalAlert>,
+        notices: List<com.example.model.RegionalAlert>,
         nowTick: Long
     ): AlertBadgeState {
         val loc = weather?.location ?: return AlertBadgeState()
@@ -442,7 +443,8 @@ class MeteoViewModel(application: Application) : AndroidViewModel(application) {
         val isPoland = countryNorm.isBlank() || countryNorm.contains("poland") || countryNorm.contains("polska")
 
         val province = if (isPoland) RsoService.resolveLocationVoivodeship(loc) else null
-        val provinceAlerts = if (province != null) RsoService.resolveAlertsForLocation(alerts, loc, nowTick) else emptyList()
+        val combined = RsoService.mergeAlertsAndRcbNotices(alerts, notices, nowTick)
+        val provinceAlerts = if (province != null) RsoService.resolveAlertsForLocation(combined, loc, nowTick) else emptyList()
         val foreignAlerts = if (!isPoland) {
             weather.alerts.filter {
                 val m = RunnerMath.alertMatchesLocation(it, loc.name, loc.region)
@@ -454,40 +456,60 @@ class MeteoViewModel(application: Application) : AndroidViewModel(application) {
         val upcomingCount = if (isPoland) provinceAlerts.size - ongoingCount else 0
         val count = if (isPoland) provinceAlerts.size else foreignAlerts.size
         val severe = if (isPoland) {
-            provinceAlerts.any { it.severity == RegionalAlertSeverity.HIGH || it.severity == RegionalAlertSeverity.MEDIUM }
+            provinceAlerts.any {
+                RsoService.isActiveRcbAlarm(it, nowTick) ||
+                    it.severity == RegionalAlertSeverity.HIGH ||
+                    it.severity == RegionalAlertSeverity.MEDIUM
+            }
         } else {
             foreignAlerts.any { Regex("severe|extreme", RegexOption.IGNORE_CASE).containsMatchIn(it.severity.orEmpty()) }
         }
         return AlertBadgeState(count = count, ongoingCount = ongoingCount, upcomingCount = upcomingCount, severe = severe)
     }
 
-    private fun evaluateAlertNotifications(weather: WeatherApiResponse, rsoAlerts: List<com.example.model.RegionalAlert>) {
+    private fun evaluateAlertNotifications(
+        weather: WeatherApiResponse,
+        rsoAlerts: List<com.example.model.RegionalAlert>,
+        rsoNotices: List<com.example.model.RegionalAlert> = emptyList()
+    ) {
         val nowTick = System.currentTimeMillis()
         val loc = weather.location
         val countryNorm = loc.country.lowercase(Locale.ROOT).trim()
         val isPoland = countryNorm.isBlank() || countryNorm.contains("poland") || countryNorm.contains("polska")
         val province = if (isPoland) RsoService.resolveLocationVoivodeship(loc) else null
-        val regional = if (province != null) RsoService.resolveAlertsForLocation(rsoAlerts, loc, nowTick) else emptyList()
+        val combined = RsoService.mergeAlertsAndRcbNotices(rsoAlerts, rsoNotices, nowTick)
+        val regional = if (province != null) RsoService.resolveAlertsForLocation(combined, loc, nowTick) else emptyList()
 
+        var playedRcbSound = false
         for (a in regional) {
             val key = "rso:${a.id}:${province?.wire ?: "all"}:${RsoService.resolveLocationPowiatTeryt(loc).orEmpty()}"
             if (seenAlertKeys.add(key)) {
+                val isRcb = RsoService.isActiveRcbAlarm(a, nowTick)
                 val ongoing = RsoService.isAlertOngoing(a, nowTick)
-                val status = if (ongoing) "Aktywne ostrzeżenie" else "Nadchodzące ostrzeżenie (wkrótce)"
-                val sev = when (a.severity) {
-                    RegionalAlertSeverity.HIGH -> NotificationSeverity.DANGER
-                    RegionalAlertSeverity.MEDIUM -> NotificationSeverity.WARN
+                val title = when {
+                    isRcb -> "Alert RCB · ${a.source}"
+                    ongoing -> "Aktywne ostrzeżenie · ${a.source}"
+                    else -> "Nadchodzące ostrzeżenie (wkrótce) · ${a.source}"
+                }
+                val sev = when {
+                    isRcb || a.severity == RegionalAlertSeverity.HIGH -> NotificationSeverity.DANGER
+                    a.severity == RegionalAlertSeverity.MEDIUM -> NotificationSeverity.WARN
                     else -> NotificationSeverity.INFO
                 }
+                val cleanMsg = if (isRcb) RsoService.stripRedundantRcbPrefix(a.title).ifBlank { a.title } else a.title
                 pushNotification(
                     category = NotificationCategory.ALERT,
-                    title = "$status · ${a.source}",
-                    message = a.title,
+                    title = title,
+                    message = cleanMsg,
                     severity = sev,
                     targetTab = MobileTabId.WARNINGS,
                     replaceDuplicate = true
                 )
-                showToast("$status: ${a.title}")
+                showToast(if (isRcb) "ALERT RCB: $cleanMsg" else "$title: $cleanMsg")
+                if (isRcb && !playedRcbSound && uiState.value.prefs.notifySoundEnabled) {
+                    playedRcbSound = true
+                    NotificationSoundPlayer.play(uiState.value.prefs.notifySoundPreset, NotificationSeverity.DANGER, force = true)
+                }
             }
         }
 
@@ -528,7 +550,8 @@ class MeteoViewModel(application: Application) : AndroidViewModel(application) {
         if (!prefs.bgPushEnabled || !hasPostNotificationPermission()) return
         val candidate = MeteoBackgroundEvaluator.evaluateAlertCandidate(weather, rsoAlerts, storm, rsoNotices = rsoNotices) ?: return
         val now = System.currentTimeMillis()
-        val cooldownExpired = (now - prefs.lastPushTimestampMs) >= 3 * 3_600_000L
+        val cooldownMs = if (candidate.isRcb) 1 * 3_600_000L else 3 * 3_600_000L
+        val cooldownExpired = (now - prefs.lastPushTimestampMs) >= cooldownMs
         if (candidate.signature != prefs.lastPushSignature || cooldownExpired) {
             MeteoSystemNotifier.showPushAlertNotification(
                 context = appContext,
@@ -541,7 +564,8 @@ class MeteoViewModel(application: Application) : AndroidViewModel(application) {
                 alertKey = candidate.alertKey,
                 alertTitle = candidate.alertTitle,
                 noticeTitle = candidate.noticeTitle,
-                noticeMessage = candidate.noticeMessage
+                noticeMessage = candidate.noticeMessage,
+                isRcb = candidate.isRcb
             )
             viewModelScope.launch {
                 prefsRepo.saveLastPushRecord(candidate.signature, now)
@@ -675,7 +699,7 @@ class MeteoViewModel(application: Application) : AndroidViewModel(application) {
                 overlayState.update { it.copy(searchOpen = false) }
                 syncOngoingSystemNotification(weather = data)
                 syncWidgetSnapshot(weather = data)
-                evaluateAlertNotifications(data, weatherState.value.rsoState.alerts)
+                evaluateAlertNotifications(data, weatherState.value.rsoState.alerts, weatherState.value.rsoState.notices)
 
                 val lat = data.location.lat
                 val lon = data.location.lon
@@ -814,7 +838,7 @@ class MeteoViewModel(application: Application) : AndroidViewModel(application) {
                     showToast(data.providerNotice)
                 }
                 syncOngoingSystemNotification(weather = data)
-                evaluateAlertNotifications(data, weatherState.value.rsoState.alerts)
+                evaluateAlertNotifications(data, weatherState.value.rsoState.alerts, weatherState.value.rsoState.notices)
                 syncWidgetSnapshot(data)
                 val storm = StormService.fetchConvectiveStormTelemetry(data.location.lat, data.location.lon)
                 withContext(Dispatchers.IO) {
@@ -846,7 +870,7 @@ class MeteoViewModel(application: Application) : AndroidViewModel(application) {
             }
             weatherState.update { it.copy(rsoState = next) }
             weatherState.value.weather?.let { w ->
-                evaluateAlertNotifications(w, next.alerts)
+                evaluateAlertNotifications(w, next.alerts, next.notices)
                 syncOngoingSystemNotification(weather = w)
                 syncWidgetSnapshot(w)
             }
@@ -861,6 +885,17 @@ class MeteoViewModel(application: Application) : AndroidViewModel(application) {
                 scrollToTopToken = it.scrollToTopToken + 1L,
                 focusedAlertKey = null,
                 focusedAlertTitle = null
+            )
+        }
+    }
+
+    fun openRcbAlert(alertKey: String, alertTitle: String) {
+        overlayState.update { cur ->
+            cur.copy(
+                activeTab = MobileTabId.WARNINGS,
+                focusedAlertKey = alertKey,
+                focusedAlertTitle = alertTitle,
+                focusedAlertToken = cur.focusedAlertToken + 1L
             )
         }
     }
@@ -1160,7 +1195,7 @@ class MeteoViewModel(application: Application) : AndroidViewModel(application) {
                 RunnerMath.findBestRunningWindow(
                     hours = allHours,
                     days = weather.forecastDays,
-                    aqi = cur.airQuality?.pm25?.toInt() ?: 1,
+                    aqi = cur.airQuality?.usEpaIndex ?: 1,
                     fallbackChance = today?.day?.dailyChanceOfRain ?: 0,
                     fallbackTotalMm = today?.day?.totalprecipMm ?: 0.0
                 ).text
@@ -1179,11 +1214,13 @@ class MeteoViewModel(application: Application) : AndroidViewModel(application) {
             val weekRuns = thisWeekRuns.size
 
             val rsoAlerts = weatherState.value.rsoState.alerts
+            val rsoNotices = weatherState.value.rsoState.notices
             val alertStatus = WidgetAlertHelper.resolve(
-                weather,
-                rsoAlerts,
-                System.currentTimeMillis(),
-                sourcesComplete = weatherState.value.rsoState.let { it.rsoLoaded && it.imgwLoaded }
+                weather = weather,
+                rsoAlerts = rsoAlerts,
+                nowMs = System.currentTimeMillis(),
+                sourcesComplete = weatherState.value.rsoState.let { it.rsoLoaded && it.imgwLoaded },
+                rsoNotices = rsoNotices
             )
 
             prefsRepo.saveWeatherWidgetSnapshot(
@@ -1250,7 +1287,8 @@ class MeteoViewModel(application: Application) : AndroidViewModel(application) {
             val warningLabel = MeteoSystemNotifier.extractActiveWarningShortLabel(
                 weather = weather,
                 rsoAlerts = weatherState.value.rsoState.alerts,
-                nowTick = weatherState.value.nowTick
+                nowTick = weatherState.value.nowTick,
+                rsoNotices = weatherState.value.rsoState.notices
             )
             MeteoSystemNotifier.showOngoingWeatherNotification(
                 context = appContext,

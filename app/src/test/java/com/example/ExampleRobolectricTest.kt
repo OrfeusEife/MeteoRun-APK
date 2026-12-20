@@ -103,16 +103,14 @@ class ExampleRobolectricTest {
     val context = ApplicationProvider.getApplicationContext<Context>()
     WeatherCacheStore.saveRso(
       context = context,
-      alerts = alerts,
-      notices = hydro,
+      alerts = alerts + hydro,
       fetchedAtMs = nowMs,
       rsoLoaded = true,
       imgwLoaded = true
     )
     val cached = WeatherCacheStore.readRso(context)
     assertNotNull(cached)
-    assertEquals(1, cached!!.alerts.size)
-    assertEquals(1, cached.notices.size)
+    assertEquals(2, cached!!.alerts.size)
     assertEquals("imgw-m-88412", cached.alerts[0].id)
     assertTrue(cached.rsoLoaded && cached.imgwLoaded)
   }

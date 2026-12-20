@@ -878,6 +878,123 @@ class MeteoDomainTests {
     }
 
     @Test
+    fun `active RCB alert always has highest priority across widgets and push evaluator`() {
+        val weather = com.example.model.WeatherApiResponse(
+            location = com.example.model.WeatherLocation(
+                name = "Warszawa",
+                region = "Mazowieckie",
+                country = "Poland",
+                lat = 52.23,
+                lon = 21.01
+            ),
+            current = com.example.model.WeatherCurrent(
+                tempC = 18.0,
+                feelslikeC = 18.0,
+                humidity = 50,
+                windKph = 12.0,
+                pressureMb = 1015.0,
+                precipMm = 0.0,
+                cloud = 10,
+                uv = 2.0,
+                isDay = 1,
+                condition = com.example.model.WeatherCondition(1000, "Clear")
+            ),
+            forecastDays = emptyList()
+        )
+        val now = 1781092800000L // 2026-06-10T12:00:00Z
+
+        val meteo3 = com.example.model.RegionalAlert(
+            id = "m-3",
+            source = "IMGW-Meteo",
+            category = com.example.model.RegionalAlertCategory.METEO,
+            title = "Burze 3 stopnia",
+            shortcut = "3 stopnia",
+            content = "Ekstremalne burze",
+            severity = com.example.model.RegionalAlertSeverity.HIGH,
+            degree = 3,
+            provinces = listOf(com.example.model.VoivodeshipId.MAZOWIECKIE),
+            validFrom = "2026-06-10T10:00:00Z",
+            validTo = "2026-06-10T22:00:00Z"
+        )
+        val rcbLowDegree = meteo3.copy(
+            id = "rcb-1",
+            source = "RSO",
+            title = "ALERT RCB: Silny wiatr",
+            severity = com.example.model.RegionalAlertSeverity.LOW,
+            degree = 1,
+            isRsoAlarm = true
+        )
+        val rcbSecurityNotice = com.example.model.RegionalAlert(
+            id = "rcb-sec",
+            source = "RSO",
+            category = com.example.model.RegionalAlertCategory.SECURITY,
+            title = "Alert RCB: Alarm powietrzny",
+            shortcut = "Uwaga zagrożenie",
+            content = "Zachowaj ostrożność",
+            severity = com.example.model.RegionalAlertSeverity.HIGH,
+            degree = null,
+            isRsoAlarm = true,
+            provinces = listOf(com.example.model.VoivodeshipId.MAZOWIECKIE),
+            validFrom = "2026-06-10T11:00:00Z",
+            validTo = "2026-06-10T20:00:00Z"
+        )
+        val rcbAllClear = rcbSecurityNotice.copy(
+            id = "rcb-clear",
+            title = "Zakończenie alarmu powietrznego",
+            shortcut = "Odwołanie alarmu"
+        )
+
+        // 1. rsoAlarm=true even with degree=1 beats regular 3° meteo warning
+        val lowDegRcbRes = com.example.widget.WidgetAlertHelper.resolve(weather, listOf(meteo3, rcbLowDegree), now)
+        assertEquals(com.example.widget.WidgetAlertHelper.LEVEL_RCB, lowDegRcbRes.level)
+        assertEquals("ALERT RCB", lowDegRcbRes.badgeText)
+        assertEquals("Silny wiatr", lowDegRcbRes.title)
+
+        // 2. SECURITY notice from rsoNotices appears on widget with LEVEL_RCB
+        val secNoticeRes = com.example.widget.WidgetAlertHelper.resolve(
+            weather = weather,
+            rsoAlerts = listOf(meteo3),
+            nowMs = now,
+            rsoNotices = listOf(rcbSecurityNotice)
+        )
+        assertEquals(com.example.widget.WidgetAlertHelper.LEVEL_RCB, secNoticeRes.level)
+        assertEquals("Alarm powietrzny", secNoticeRes.title)
+
+        // 3. All-clear notice does NOT trigger RCB alarm on widget or push
+        val clearRes = com.example.widget.WidgetAlertHelper.resolve(
+            weather = weather,
+            rsoAlerts = emptyList(),
+            nowMs = now,
+            rsoNotices = listOf(rcbAllClear)
+        )
+        assertEquals(0, clearRes.level)
+
+        // 4. Push evaluator picks active RCB from rsoAlerts with isRcb=true
+        val push = com.example.data.background.MeteoBackgroundEvaluator.evaluateAlertCandidate(
+            weather = weather,
+            rsoAlerts = listOf(meteo3, rcbLowDegree),
+            storm = null,
+            nowTick = now,
+            rsoNotices = emptyList()
+        )
+        assertNotNull(push)
+        assertTrue(push!!.isRcb)
+        assertTrue(push.urgent)
+        assertEquals(com.example.model.NotificationSeverity.DANGER, push.severity)
+        assertTrue(push.title.contains("Alert RCB", ignoreCase = true))
+
+        // 5. Push evaluator ignores all-clear notice
+        val pushClear = com.example.data.background.MeteoBackgroundEvaluator.evaluateAlertCandidate(
+            weather = weather,
+            rsoAlerts = emptyList(),
+            storm = null,
+            nowTick = now,
+            rsoNotices = listOf(rcbAllClear)
+        )
+        org.junit.Assert.assertNull(pushClear)
+    }
+
+    @Test
     fun `widget background mapper snaps opacity to rounded drawable resources`() {
         assertEquals(com.example.R.drawable.widget_bg_round_0, com.example.widget.WidgetBackgroundMapper.drawableForOpacity(0))
         assertEquals(com.example.R.drawable.widget_bg_round_85, com.example.widget.WidgetBackgroundMapper.drawableForOpacity(84))

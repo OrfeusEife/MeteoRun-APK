@@ -127,7 +127,7 @@ fun AlertHazardBadge(
         RegionalAlertSeverity.INFO -> Color(0xFF38BDF8)
     }
     val degText = when {
-        category == RegionalAlertCategory.SECURITY -> "RCB"
+        category == RegionalAlertCategory.SECURITY || (severity == RegionalAlertSeverity.HIGH && norm.contains("rcb")) -> "RCB"
         degree != null -> "${degree}°"
         severity == RegionalAlertSeverity.HIGH -> "3°"
         severity == RegionalAlertSeverity.MEDIUM -> "2°"
@@ -174,10 +174,11 @@ fun PolandRsoMapWidget(
     modifier: Modifier = Modifier
 ) {
     val palette = LocalMeteoTheme.current
-    val activeSummary = remember(rsoState.alerts, activeProvince, location, isPoland) {
+    val activeSummary = remember(rsoState.alerts, rsoState.notices, activeProvince, location, isPoland) {
         if (!isPoland || activeProvince == null) null
         else {
-            val resolved = RsoService.resolveAlertsForLocation(rsoState.alerts, location)
+            val combined = RsoService.mergeAlertsAndRcbNotices(rsoState.alerts, rsoState.notices)
+            val resolved = RsoService.resolveAlertsForLocation(combined, location)
             RsoService.summarizeAlertsByProvince(resolved)[activeProvince]
         }
     }
@@ -371,22 +372,33 @@ fun SecurityAlertsCard(
     focusedAlertToken: Long = 0L
 ) {
     val palette = LocalMeteoTheme.current
-    val secAlerts = remember(alerts, activeProvince, location) {
+    val secAlerts = remember(alerts, activeProvince, location, nowTick) {
         if (activeProvince == null) emptyList()
-        else RsoService.filterAlertsForLocation(alerts, location).filter { a ->
-            a.category == RegionalAlertCategory.SECURITY
-        }
+        else RsoService.filterAlertsForLocation(alerts, location)
+            .filter { a -> a.category == RegionalAlertCategory.SECURITY || a.isRsoAlarm }
+            .distinctBy { it.id }
+            .sortedWith(
+                compareByDescending<RegionalAlert> { !RsoService.isSecurityAllClear(it) }
+                    .thenByDescending { RsoService.isAlertOngoing(it, nowTick) }
+                    .thenByDescending { it.category == RegionalAlertCategory.SECURITY }
+            )
     }
     if (secAlerts.isEmpty()) return
+    val hasActiveRcb = secAlerts.any { !RsoService.isSecurityAllClear(it) }
 
     MeteoCard(
         modifier = modifier.fillMaxWidth(),
-        borderColorOverride = Color(0xFFEF4444)
+        borderColorOverride = if (hasActiveRcb) palette.statusDanger else palette.statusGood
     ) {
         SectionHeader(
-            title = "Komunikaty bezpieczeństwa / RCB (${secAlerts.size})",
+            title = "Alerty RCB / bezpieczeństwo (${secAlerts.size})",
             icon = Icons.Default.Security,
-            trailing = { ToneBadge(text = "Pilne", tone = "bad") }
+            trailing = {
+                ToneBadge(
+                    text = if (hasActiveRcb) "ALERT RCB" else "Odwołane",
+                    tone = if (hasActiveRcb) "bad" else "good"
+                )
+            }
         )
         Spacer(Modifier.height(10.dp))
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -412,7 +424,12 @@ fun SecurityAlertsCard(
                     borderColorOverride = if (isFocused) palette.accent else null
                 ) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        AlertHazardBadge(a.title, a.category, a.severity, a.degree)
+                        AlertHazardBadge(
+                            title = a.title,
+                            category = if (a.isRsoAlarm) RegionalAlertCategory.SECURITY else a.category,
+                            severity = if (allClear) RegionalAlertSeverity.INFO else RegionalAlertSeverity.HIGH,
+                            degree = if (allClear) null else a.degree
+                        )
                         Column(modifier = Modifier.weight(1f)) {
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                                 ToneBadge(
@@ -461,8 +478,8 @@ fun RegionalNoticesCard(
     val relevant = remember(notices, activeProvince, location, nowTick) {
         if (activeProvince == null) emptyList()
         else RsoService.filterAlertsForLocation(notices, location).filter { n ->
-            n.category != RegionalAlertCategory.SECURITY && RsoService.isNoticeCurrent(n, nowTick)
-        }.sortedWith(compareByDescending<RegionalAlert> { it.isRsoAlarm }.thenByDescending { it.severity.rank })
+            n.category != RegionalAlertCategory.SECURITY && !n.isRsoAlarm && RsoService.isNoticeCurrent(n, nowTick)
+        }.sortedByDescending { it.severity.rank }
     }
     if (relevant.isEmpty()) return
 
@@ -549,14 +566,24 @@ fun AllRsoNoticesCard(
                 current.forEach { n ->
                     var expanded by remember(n.id) { mutableStateOf(false) }
                     val where = n.provinces.joinToString(", ") { VOIVODESHIP_LABELS[it.wire] ?: it.wire }
-                    MeteoSubcard(modifier = Modifier.fillMaxWidth()) {
+                    val isRcbItem = n.isRsoAlarm || n.category == RegionalAlertCategory.SECURITY
+                    val isRcbActive = isRcbItem && !RsoService.isSecurityAllClear(n)
+                    MeteoSubcard(
+                        modifier = Modifier.fillMaxWidth(),
+                        borderColorOverride = if (isRcbActive) palette.statusDanger else null
+                    ) {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            AlertHazardBadge(n.title, n.category, n.severity, n.degree)
+                            AlertHazardBadge(
+                                title = n.title,
+                                category = if (isRcbActive) RegionalAlertCategory.SECURITY else n.category,
+                                severity = if (isRcbActive) RegionalAlertSeverity.HIGH else n.severity,
+                                degree = n.degree
+                            )
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = if (n.isRsoAlarm || n.category == RegionalAlertCategory.SECURITY) "Alert RCB · ${n.category.labelPl}" else n.category.labelPl,
+                                    text = if (isRcbItem) "ALERT RCB · ${n.category.labelPl}" else n.category.labelPl,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = palette.accent,
+                                    color = if (isRcbActive) palette.statusDanger else palette.accent,
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(n.title, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = palette.textPrimary)

@@ -314,6 +314,25 @@ fun resolveWeatherIconPrimaryUrl(
         ?: resolveLocalWeatherIconAssetUrl(code, isDay, text)
 }
 
+private val widgetIconBitmapCache = android.util.LruCache<String, Bitmap>(36)
+
+private fun widgetIconCacheKey(mode: IconSetMode, code: Int, isDay: Boolean, text: String, cdnUrl: String, sizePx: Int): String =
+    "${mode.wire}|$code|$isDay|${isFogOrSmogText(text)}|$cdnUrl|$sizePx"
+
+fun peekWeatherIconBitmap(
+    mode: IconSetMode,
+    code: Int,
+    isDay: Boolean,
+    text: String,
+    cdnUrl: String,
+    sizePx: Int
+): Bitmap? {
+    val key = widgetIconCacheKey(mode, code, isDay, text, cdnUrl, sizePx)
+    return synchronized(widgetIconBitmapCache) {
+        widgetIconBitmapCache.get(key)?.takeUnless { it.isRecycled }
+    }
+}
+
 /**
  * Wczytuje tę samą ikonę, którą aplikacja pokazuje dla wybranego zestawu (IconSetMode),
  * jako bitmapę dla widżetu. Gdy zestaw zewnętrzny jest niedostępny, użyje ikon lokalnych.
@@ -326,15 +345,20 @@ suspend fun loadWeatherIconBitmap(
     isDay: Boolean,
     text: String,
     cdnUrl: String,
-    sizePx: Int
+    sizePx: Int,
+    timeoutMs: Long = 1_800L
 ): Bitmap? {
+    val cacheKey = widgetIconCacheKey(mode, code, isDay, text, cdnUrl, sizePx)
+    synchronized(widgetIconBitmapCache) {
+        widgetIconBitmapCache.get(cacheKey)?.takeUnless { it.isRecycled }?.let { return it }
+    }
     val loader = MeteoWeatherImageLoader.get(context, lightSurface = false)
     val urls = listOfNotNull(
         resolveExternalWeatherIconUrl(mode, code, isDay, text, cdnUrl),
         resolveLocalWeatherIconAssetUrl(code, isDay, text)
     )
     for (url in urls) {
-        val result = withTimeoutOrNull(5_000L) {
+        val result = withTimeoutOrNull(timeoutMs) {
             try {
                 loader.execute(
                     ImageRequest.Builder(context)
@@ -353,6 +377,9 @@ suspend fun loadWeatherIconBitmap(
         val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
         drawable.setBounds(0, 0, sizePx, sizePx)
         drawable.draw(android.graphics.Canvas(bitmap))
+        synchronized(widgetIconBitmapCache) {
+            widgetIconBitmapCache.put(cacheKey, bitmap)
+        }
         return bitmap
     }
     return null

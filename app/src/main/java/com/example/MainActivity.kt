@@ -465,6 +465,94 @@ fun MeteoRunApp(
                                         )
                                     }
 
+                                    val activeRcbForBanner = remember(
+                                        weather,
+                                        state.weatherState.rsoState.alerts,
+                                        state.weatherState.rsoState.notices,
+                                        state.weatherState.nowTick
+                                    ) {
+                                        val loc = weather?.location ?: return@remember null
+                                        val combined = com.example.data.network.RsoService.mergeAlertsAndRcbNotices(
+                                            state.weatherState.rsoState.alerts,
+                                            state.weatherState.rsoState.notices,
+                                            state.weatherState.nowTick
+                                        )
+                                        com.example.data.network.RsoService.filterAlertsForLocation(combined, loc)
+                                            .filter { com.example.data.network.RsoService.isActiveRcbAlarm(it, state.weatherState.nowTick) }
+                                            .sortedWith(
+                                                compareByDescending<com.example.model.RegionalAlert> {
+                                                    it.category == com.example.model.RegionalAlertCategory.SECURITY
+                                                }.thenByDescending {
+                                                    com.example.data.network.RsoService.isAlertOngoing(it, state.weatherState.nowTick)
+                                                }
+                                            )
+                                            .firstOrNull()
+                                    }
+                                    if (activeRcbForBanner != null && overlay.activeTab != MobileTabId.WARNINGS) {
+                                        val rcbTitle = com.example.data.network.RsoService
+                                            .stripRedundantRcbPrefix(activeRcbForBanner.title)
+                                            .ifBlank { activeRcbForBanner.title }
+                                        val rcbOngoing = com.example.data.network.RsoService
+                                            .isAlertOngoing(activeRcbForBanner, state.weatherState.nowTick)
+                                        Surface(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("global_rcb_banner")
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .clickable {
+                                                    viewModel.openRcbAlert(activeRcbForBanner.id, activeRcbForBanner.title)
+                                                },
+                                            shape = RoundedCornerShape(14.dp),
+                                            color = palette.statusDanger.copy(alpha = 0.18f),
+                                            border = BorderStroke(1.5.dp, palette.statusDanger)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(34.dp)
+                                                        .clip(RoundedCornerShape(10.dp))
+                                                        .background(palette.statusDanger),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.Warning,
+                                                        contentDescription = "Alert RCB",
+                                                        tint = Color.White,
+                                                        modifier = Modifier.size(20.dp)
+                                                    )
+                                                }
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = if (rcbOngoing) "ALERT RCB · PILNE" else "ALERT RCB · WKRÓTCE",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.Black,
+                                                        color = palette.statusDanger
+                                                    )
+                                                    Text(
+                                                        text = rcbTitle,
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = palette.textPrimary,
+                                                        maxLines = 2,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                                Text(
+                                                    text = "Zobacz",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = palette.statusDanger
+                                                )
+                                            }
+                                        }
+                                    }
+
                                     when (overlay.activeTab) {
                                         MobileTabId.WEATHER -> WeatherSection(
                                             weather = weather,
@@ -474,7 +562,9 @@ fun MeteoRunApp(
                                             editLayoutMode = overlay.editLayoutMode,
                                             orderConfig = prefs.orderConfig,
                                             rsoAlerts = state.weatherState.rsoState.alerts,
+                                            rsoNotices = state.weatherState.rsoState.notices,
                                             rsoComplete = state.weatherState.rsoState.rsoLoaded && state.weatherState.rsoState.imgwLoaded,
+                                            onOpenAlert = { key, title -> viewModel.openRcbAlert(key, title) },
                                             onMoveMainWidget = { idx, dir ->
                                                 viewModel.updateOrderConfig { cfg ->
                                                     val parsed = cfg.weatherMainWidgets

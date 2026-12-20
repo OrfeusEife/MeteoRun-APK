@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/ic_launcher_meteorun_chart_sun_1797416161737"
+        android:drawable="@drawable/meteorun_icon_glass_1797758471343"
         android:gravity="center" />
 </layer-list>
