@@ -65,6 +65,7 @@ import com.example.model.RegionalAlertSeverity
 import com.example.model.WeatherApiResponse
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -669,11 +670,17 @@ class MeteoWeatherWidget : GlanceAppWidget() {
         val prefsRepo = PreferencesRepository(context)
         val initialPrefs = prefsRepo.preferencesFlow.first()
         val initial = loadWeatherWidgetData(context, initialPrefs, loadBitmaps = false)
+        var isFirst = true
         val dataFlow = prefsRepo.preferencesFlow
             .distinctUntilChanged(::sameWidgetRelevantPrefs)
             .flatMapLatest { prefs ->
                 flow {
-                    val fast = loadWeatherWidgetData(context, prefs, loadBitmaps = false)
+                    val fast = if (isFirst) {
+                        isFirst = false
+                        initial
+                    } else {
+                        loadWeatherWidgetData(context, prefs, loadBitmaps = false)
+                    }
                     emit(fast)
                     val missingIcon = fast.weatherIconBitmap == null || fast.upcomingHoursWithIcons.any { it.iconBitmap == null }
                     if (missingIcon) {
@@ -1048,13 +1055,23 @@ class MeteoWeatherWidget : GlanceAppWidget() {
     }
 }
 
-internal fun syncWidgetBackgroundScheduleAsync(receiver: GlanceAppWidgetReceiver, context: Context, triggerNow: Boolean) {
-    val pending = receiver.goAsync()
-    CoroutineScope(Dispatchers.IO).launch {
-        try {
-            runCatching { MeteoBackgroundScheduler.syncFromPreferences(context.applicationContext, triggerNow = triggerNow) }
-        } finally {
-            pending.finish()
+private val widgetReceiverScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+internal fun isWidgetCacheFresh(context: Context): Boolean {
+    val cached = WeatherCacheStore.readWeather(context) ?: return false
+    return WeatherCacheStore.isFresh(cached.fetchedAtMs, intervalMinutes = 15)
+}
+
+/**
+ * Ważne: NIE wolno wywoływać receiver.goAsync() po super.onUpdate(), ponieważ
+ * GlanceAppWidgetReceiver.onUpdate() sam zużywa goAsync() i drugie wywołanie zwraca null (NPE).
+ */
+internal fun syncWidgetBackgroundScheduleAsync(context: Context, triggerNow: Boolean) {
+    val appCtx = context.applicationContext
+    widgetReceiverScope.launch {
+        runCatching {
+            val shouldFetch = triggerNow || !isWidgetCacheFresh(appCtx)
+            MeteoBackgroundScheduler.syncFromPreferences(appCtx, triggerNow = shouldFetch)
         }
     }
 }
@@ -1064,17 +1081,17 @@ class MeteoWeatherWidgetReceiver : GlanceAppWidgetReceiver() {
 
     override fun onEnabled(context: Context) {
         super.onEnabled(context)
-        syncWidgetBackgroundScheduleAsync(this, context, triggerNow = true)
+        syncWidgetBackgroundScheduleAsync(context, triggerNow = true)
     }
 
     override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
         super.onUpdate(context, appWidgetManager, appWidgetIds)
-        syncWidgetBackgroundScheduleAsync(this, context, triggerNow = false)
+        syncWidgetBackgroundScheduleAsync(context, triggerNow = false)
     }
 
     override fun onDisabled(context: Context) {
         super.onDisabled(context)
-        syncWidgetBackgroundScheduleAsync(this, context, triggerNow = false)
+        syncWidgetBackgroundScheduleAsync(context, triggerNow = false)
     }
 }
 
@@ -1155,11 +1172,17 @@ class MeteoRunnerWidget : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val prefsRepo = PreferencesRepository(context)
         val initial = loadRunnerWidgetData(context, prefsRepo.preferencesFlow.first(), loadBitmaps = false)
+        var isFirst = true
         val dataFlow = prefsRepo.preferencesFlow
             .distinctUntilChanged(::sameWidgetRelevantPrefs)
             .flatMapLatest { prefs ->
                 flow {
-                    val fast = loadRunnerWidgetData(context, prefs, loadBitmaps = false)
+                    val fast = if (isFirst) {
+                        isFirst = false
+                        initial
+                    } else {
+                        loadRunnerWidgetData(context, prefs, loadBitmaps = false)
+                    }
                     emit(fast)
                     if (fast.weatherIconBitmap == null) {
                         emit(loadRunnerWidgetData(context, prefs, loadBitmaps = true))
@@ -1485,16 +1508,16 @@ class MeteoRunnerWidgetReceiver : GlanceAppWidgetReceiver() {
 
     override fun onEnabled(context: Context) {
         super.onEnabled(context)
-        syncWidgetBackgroundScheduleAsync(this, context, triggerNow = true)
+        syncWidgetBackgroundScheduleAsync(context, triggerNow = true)
     }
 
     override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
         super.onUpdate(context, appWidgetManager, appWidgetIds)
-        syncWidgetBackgroundScheduleAsync(this, context, triggerNow = false)
+        syncWidgetBackgroundScheduleAsync(context, triggerNow = false)
     }
 
     override fun onDisabled(context: Context) {
         super.onDisabled(context)
-        syncWidgetBackgroundScheduleAsync(this, context, triggerNow = false)
+        syncWidgetBackgroundScheduleAsync(context, triggerNow = false)
     }
 }

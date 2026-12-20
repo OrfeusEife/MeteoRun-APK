@@ -114,11 +114,17 @@ internal class MeteoHourlyWidget : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val repo = PreferencesRepository(context)
         val initial = loadHourlyWidgetData(context, repo.preferencesFlow.first(), loadBitmaps = false)
+        var isFirst = true
         val flow = repo.preferencesFlow
             .distinctUntilChanged(::sameWidgetRelevantPrefs)
             .flatMapLatest { prefs ->
                 flow {
-                    val fast = loadHourlyWidgetData(context, prefs, loadBitmaps = false)
+                    val fast = if (isFirst) {
+                        isFirst = false
+                        initial
+                    } else {
+                        loadHourlyWidgetData(context, prefs, loadBitmaps = false)
+                    }
                     emit(fast)
                     val missingIcon = fast.hours.any { it.iconBitmap == null }
                     if (missingIcon) {

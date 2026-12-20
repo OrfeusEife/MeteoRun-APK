@@ -322,11 +322,17 @@ internal abstract class ExtraMeteoWidget(
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val repo = PreferencesRepository(context)
         val initial = loadExtraData(context, repo.preferencesFlow.first(), withIcon, loadBitmaps = false)
+        var isFirst = true
         val flow = repo.preferencesFlow
             .distinctUntilChanged(::sameWidgetRelevantPrefs)
             .flatMapLatest { prefs ->
                 flow {
-                    val fast = loadExtraData(context, prefs, withIcon, loadBitmaps = false)
+                    val fast = if (isFirst) {
+                        isFirst = false
+                        initial
+                    } else {
+                        loadExtraData(context, prefs, withIcon, loadBitmaps = false)
+                    }
                     emit(fast)
                     if (withIcon && fast.iconBitmap == null) {
                         emit(loadExtraData(context, prefs, withIcon = true, loadBitmaps = true))
@@ -829,17 +835,17 @@ internal class MeteoRunWeekWidget : ExtraMeteoWidget(
 abstract class MeteoWidgetReceiverBase : androidx.glance.appwidget.GlanceAppWidgetReceiver() {
     override fun onEnabled(context: Context) {
         super.onEnabled(context)
-        syncWidgetBackgroundScheduleAsync(this, context, triggerNow = true)
+        syncWidgetBackgroundScheduleAsync(context, triggerNow = true)
     }
 
     override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
         super.onUpdate(context, appWidgetManager, appWidgetIds)
-        syncWidgetBackgroundScheduleAsync(this, context, triggerNow = false)
+        syncWidgetBackgroundScheduleAsync(context, triggerNow = false)
     }
 
     override fun onDisabled(context: Context) {
         super.onDisabled(context)
-        syncWidgetBackgroundScheduleAsync(this, context, triggerNow = false)
+        syncWidgetBackgroundScheduleAsync(context, triggerNow = false)
     }
 }
 

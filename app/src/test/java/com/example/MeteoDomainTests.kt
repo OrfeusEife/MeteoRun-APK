@@ -1413,4 +1413,44 @@ class MeteoDomainTests {
         assertEquals("Do wschodu: 6h 15m", summer.remainingOrUntilLabel)
         assertTrue(summer.solarElevationAt(summer.noonFrac) > winter.solarElevationAt(winter.noonFrac))
     }
+
+    @Test
+    fun `formatLocationHeader uses location timezone instead of device or Warsaw time`() {
+        val ny = RunnerMath.formatLocationHeader(
+            com.example.model.WeatherLocation(
+                name = "Nowy Jork",
+                country = "USA",
+                tzId = "America/New_York"
+            )
+        )
+        val tokyo = RunnerMath.formatLocationHeader(
+            com.example.model.WeatherLocation(
+                name = "Tokio",
+                country = "Japonia",
+                tzId = "Asia/Tokyo"
+            )
+        )
+        val warsaw = RunnerMath.formatLocationHeader(
+            com.example.model.WeatherLocation(
+                name = "Warszawa",
+                country = "Polska",
+                tzId = "Europe/Warsaw"
+            )
+        )
+        val fallback = RunnerMath.formatLocationHeader(
+            com.example.model.WeatherLocation(
+                name = "Sydney",
+                country = "Australia",
+                tzId = "",
+                localtime = "2026-12-20T21:15"
+            )
+        )
+
+        assertTrue(ny.subtitle.contains("czas lokalny "))
+        assertTrue(tokyo.subtitle.contains("czas lokalny "))
+        assertTrue(warsaw.subtitle.contains("czas lokalny "))
+        org.junit.Assert.assertNotEquals(ny.subtitle.substringAfter("czas lokalny "), tokyo.subtitle.substringAfter("czas lokalny "))
+        org.junit.Assert.assertNotEquals(warsaw.subtitle.substringAfter("czas lokalny "), tokyo.subtitle.substringAfter("czas lokalny "))
+        assertEquals("Australia · czas lokalny 21:15", fallback.subtitle)
+    }
 }

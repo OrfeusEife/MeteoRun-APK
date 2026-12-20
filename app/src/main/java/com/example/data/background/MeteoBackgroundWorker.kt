@@ -6,16 +6,20 @@ import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.pm.PackageManager
+import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
+import androidx.work.ForegroundInfo
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.OutOfQuotaPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import com.example.R
 import com.example.data.local.AppDatabase
 import com.example.data.local.BackupManager
 import com.example.data.local.MeteoLocalRepository
@@ -255,6 +259,18 @@ class MeteoBackgroundWorker(
     params: WorkerParameters
 ) : CoroutineWorker(appContext, params) {
 
+    override suspend fun getForegroundInfo(): ForegroundInfo {
+        MeteoSystemNotifier.ensureChannels(applicationContext)
+        val notification = NotificationCompat.Builder(applicationContext, MeteoSystemNotifier.CHANNEL_ONGOING)
+            .setSmallIcon(R.drawable.ic_stat_weather)
+            .setContentTitle("MeteoRun")
+            .setContentText("Aktualizacja pogody…")
+            .setSilent(true)
+            .setOngoing(true)
+            .build()
+        return ForegroundInfo(9421, notification)
+    }
+
     private fun isSamePlace(query: String, coords: String): Boolean {
         fun parse(s: String): Pair<Double, Double>? {
             val p = s.split(",").mapNotNull { it.trim().toDoubleOrNull() }
@@ -359,33 +375,12 @@ class MeteoBackgroundWorker(
                 prefsRepo.saveLastCity(savedName)
             }
 
-            val rso = if (prefs.bgPushEnabled || prefs.ongoingStatusEnabled || prefs.statusBarTempEnabled || hasActiveWidgets) {
-                runCatching { RsoService.fetchRegionalWarnings() }.getOrNull()
-            } else null
-
-            val existingStorm = WeatherCacheStore.readWeather(applicationContext)
-                ?.takeIf { WeatherCacheStore.matchesTarget(it, prefs.weatherProvider, weather.location.name, cacheQueryKey) }
-                ?.stormTelemetry
-            WeatherCacheStore.saveWeather(
-                context = applicationContext,
-                weather = weather,
-                stormTelemetry = existingStorm,
-                fetchedAtMs = nowSyncMs,
-                provider = prefs.weatherProvider,
-                queryKey = cacheQueryKey
-            )
-            if (rso != null && rso.error == null) {
-                WeatherCacheStore.saveRso(
-                    context = applicationContext,
-                    alerts = rso.alerts,
-                    fetchedAtMs = nowSyncMs,
-                    rsoLoaded = rso.rsoLoaded,
-                    imgwLoaded = rso.imgwLoaded,
-                    notices = rso.notices
-                )
-            }
-
-            runCatching {
+            val cachedRso = WeatherCacheStore.readRso(applicationContext)
+            suspend fun pushWidgetSnapshot(
+                rsoAlerts: List<RegionalAlert>,
+                rsoNotices: List<RegionalAlert>,
+                sourcesComplete: Boolean
+            ): Triple<Int, Boolean, String> {
                 val cur = weather.current
                 val today = weather.forecastDays.firstOrNull()
                 val allHours = weather.forecastDays.flatMap { it.hour }
@@ -399,13 +394,11 @@ class MeteoBackgroundWorker(
                     ).text
                 } else "17:00 – 19:00"
 
-                val rsoAlerts = rso?.alerts.orEmpty()
-                val rsoNotices = rso?.notices.orEmpty()
                 val alertStatus = WidgetAlertHelper.resolve(
                     weather = weather,
                     rsoAlerts = rsoAlerts,
                     nowMs = System.currentTimeMillis(),
-                    sourcesComplete = rso?.rsoLoaded == true && rso.imgwLoaded,
+                    sourcesComplete = sourcesComplete,
                     rsoNotices = rsoNotices
                 )
 
@@ -428,6 +421,62 @@ class MeteoBackgroundWorker(
                     weeklyRunsCount = prefs.lastWeeklyRunsCount
                 )
                 MeteoWidgetUpdater.updateAllWidgets(applicationContext)
+                return Triple(alertStatus.level, alertStatus.isUpcoming, alertStatus.title)
+            }
+
+            val existingStorm = WeatherCacheStore.readWeather(applicationContext)
+                ?.takeIf { WeatherCacheStore.matchesTarget(it, prefs.weatherProvider, weather.location.name, cacheQueryKey) }
+                ?.stormTelemetry
+            WeatherCacheStore.saveWeather(
+                context = applicationContext,
+                weather = weather,
+                stormTelemetry = existingStorm,
+                fetchedAtMs = nowSyncMs,
+                provider = prefs.weatherProvider,
+                queryKey = cacheQueryKey
+            )
+
+            // Najpierw natychmiast odśwież widgety samą pogodą + zapisanym RSO, zanim powolne RSO/IMGW odpowie.
+            val earlyAlertKey = runCatching {
+                pushWidgetSnapshot(
+                    rsoAlerts = cachedRso?.alerts.orEmpty(),
+                    rsoNotices = cachedRso?.notices.orEmpty(),
+                    sourcesComplete = cachedRso?.rsoLoaded == true && cachedRso.imgwLoaded
+                )
+            }.getOrNull()
+
+            val rso = if (prefs.bgPushEnabled || prefs.ongoingStatusEnabled || prefs.statusBarTempEnabled || hasActiveWidgets) {
+                runCatching { RsoService.fetchRegionalWarnings() }.getOrNull()
+            } else null
+
+            if (rso != null && rso.error == null) {
+                WeatherCacheStore.saveRso(
+                    context = applicationContext,
+                    alerts = rso.alerts,
+                    fetchedAtMs = nowSyncMs,
+                    rsoLoaded = rso.rsoLoaded,
+                    imgwLoaded = rso.imgwLoaded,
+                    notices = rso.notices
+                )
+            }
+
+            runCatching {
+                if (rso != null) {
+                    val freshKey = WidgetAlertHelper.resolve(
+                        weather = weather,
+                        rsoAlerts = rso.alerts,
+                        nowMs = System.currentTimeMillis(),
+                        sourcesComplete = rso.rsoLoaded && rso.imgwLoaded,
+                        rsoNotices = rso.notices
+                    ).let { Triple(it.level, it.isUpcoming, it.title) }
+                    if (freshKey != earlyAlertKey) {
+                        pushWidgetSnapshot(
+                            rsoAlerts = rso.alerts,
+                            rsoNotices = rso.notices,
+                            sourcesComplete = rso.rsoLoaded && rso.imgwLoaded
+                        )
+                    }
+                }
             }
 
             val warningLabel = rso?.let { res ->
@@ -606,6 +655,7 @@ object MeteoBackgroundScheduler {
 
         val request = OneTimeWorkRequestBuilder<MeteoBackgroundWorker>()
             .setConstraints(constraints)
+            .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
             .build()
 
         wm.enqueueUniqueWork(

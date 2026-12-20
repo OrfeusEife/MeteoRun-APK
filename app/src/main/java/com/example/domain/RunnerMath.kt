@@ -1221,15 +1221,25 @@ object RunnerMath {
         val rawCountry = location.country.trim()
         val countryPl = COUNTRY_PL_MAP[rawCountry.lowercase(Locale.ROOT)] ?: rawCountry
 
-        var localTimeStr = runCatching {
-            val sdf = SimpleDateFormat("HH:mm", Locale("pl", "PL")).apply {
-                timeZone = TimeZone.getTimeZone(location.tzId)
-            }
-            sdf.format(Date())
-        }.getOrDefault("")
+        val cleanTz = location.tzId.trim()
+        var localTimeStr = if (cleanTz.isNotBlank()) {
+            runCatching {
+                val tz = TimeZone.getTimeZone(cleanTz)
+                val isValid = tz.id != "GMT" ||
+                    cleanTz.equals("GMT", ignoreCase = true) ||
+                    cleanTz.equals("UTC", ignoreCase = true) ||
+                    cleanTz.startsWith("GMT+", ignoreCase = true) ||
+                    cleanTz.startsWith("GMT-", ignoreCase = true)
+                if (isValid) {
+                    SimpleDateFormat("HH:mm", Locale("pl", "PL")).apply {
+                        timeZone = tz
+                    }.format(Date())
+                } else ""
+            }.getOrDefault("")
+        } else ""
 
         if (localTimeStr.isBlank() && !location.localtime.isNullOrBlank()) {
-            localTimeStr = location.localtime.split(' ').getOrNull(1)?.take(5).orEmpty()
+            localTimeStr = location.localtime.split(' ', 'T').getOrNull(1)?.take(5).orEmpty()
         }
 
         val subtitleParts = listOfNotNull(

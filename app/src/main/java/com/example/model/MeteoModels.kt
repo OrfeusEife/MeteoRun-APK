@@ -642,7 +642,8 @@ data class CitySuggestion(
     val lat: Double,
     val lon: Double,
     val population: Long? = null,
-    val admin2: String? = null
+    val admin2: String? = null,
+    val timezone: String? = null
 )
 
 data class RegionalAlert(

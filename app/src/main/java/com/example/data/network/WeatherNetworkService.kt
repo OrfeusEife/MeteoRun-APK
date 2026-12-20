@@ -207,7 +207,8 @@ object WeatherNetworkService {
                             lat = item.optDouble("latitude"),
                             lon = item.optDouble("longitude"),
                             population = if (item.has("population") && !item.isNull("population")) item.optLong("population") else null,
-                            admin2 = item.optString("admin2").takeIf { it.isNotBlank() }
+                            admin2 = item.optString("admin2").takeIf { it.isNotBlank() },
+                            timezone = item.optString("timezone").takeIf { it.isNotBlank() }
                         )
                     )
                 }
@@ -279,8 +280,32 @@ object WeatherNetworkService {
         val region: String,
         val country: String,
         val county: String = "",
-        val terytPowiat: String = ""
+        val terytPowiat: String = "",
+        val tzId: String = ""
     )
+
+    private val VALID_TZ_IDS: Set<String> by lazy { TimeZone.getAvailableIDs().toHashSet() }
+
+    private fun isValidTimeZoneId(tzId: String): Boolean {
+        val clean = tzId.trim()
+        if (clean.isEmpty()) return false
+        if (clean in VALID_TZ_IDS) return true
+        return clean.matches(Regex("^GMT[+-]\\d{1,2}(:\\d{2})?$"))
+    }
+
+    private fun approxTzIdFromLongitude(lon: Double): String {
+        val offsetHours = (lon / 15.0).roundToInt().coerceIn(-12, 14)
+        return when {
+            offsetHours == 0 -> "UTC"
+            offsetHours > 0 -> String.format(Locale.US, "GMT+%02d:00", offsetHours)
+            else -> String.format(Locale.US, "GMT-%02d:00", -offsetHours)
+        }
+    }
+
+    private fun resolveEffectiveTzId(coords: ResolvedCoords): String {
+        val candidate = coords.tzId.trim()
+        return if (isValidTimeZoneId(candidate)) candidate else approxTzIdFromLongitude(coords.lon)
+    }
 
     private data class PowiatTerytCacheEntry(
         val county: String,
@@ -398,7 +423,8 @@ object WeatherNetworkService {
                 lon = lon,
                 name = city,
                 region = json.optString("region"),
-                country = json.optString("country_name")
+                country = json.optString("country_name"),
+                tzId = json.optString("timezone", "").trim()
             )
         } catch (_: Exception) {
             null
@@ -543,7 +569,9 @@ object WeatherNetworkService {
             throw IllegalStateException(root.optString("reason", "Nie udało się pobrać prognozy."))
         }
 
-        val tzId = root.optString("timezone", "Europe/Warsaw").ifBlank { "Europe/Warsaw" }
+        val tzId = root.optString("timezone", "").trim().let {
+            if (isValidTimeZoneId(it)) it else resolveEffectiveTzId(coords)
+        }
         val cur = root.optJSONObject("current")
             ?: throw IllegalStateException("Brak aktualnych danych pogodowych.")
 
@@ -832,14 +860,21 @@ object WeatherNetworkService {
     private fun complementWithOpenMeteo(
         primary: WeatherApiResponse,
         coords: ResolvedCoords,
-        providerLabel: String
+        providerLabel: String,
+        preloadedOm: WeatherApiResponse? = null
     ): WeatherApiResponse {
-        val om = runCatching { fetchOpenMeteoForecastSync(coords) }.getOrNull()
+        val om = preloadedOm ?: runCatching { fetchOpenMeteoForecastSync(coords) }.getOrNull()
         if (om == null) {
             return reconcileDayNightWithAstro(primary.copy(sourceLabel = providerLabel))
         }
-        val primaryTz = primary.location.tzId.ifBlank { om.location.tzId }.ifBlank { "Europe/Warsaw" }
-        val sameTz = om.location.tzId.equals(primaryTz, ignoreCase = true)
+        val omTz = om.location.tzId.trim()
+        val primaryTzRaw = primary.location.tzId.trim()
+        val primaryTz = when {
+            isValidTimeZoneId(primaryTzRaw) && !(primaryTzRaw == "Europe/Warsaw" && isValidTimeZoneId(omTz) && omTz != "Europe/Warsaw" && !isInsidePolandBounds(coords.lat, coords.lon)) -> primaryTzRaw
+            isValidTimeZoneId(omTz) -> omTz
+            else -> resolveEffectiveTzId(coords)
+        }
+        val sameTz = omTz.equals(primaryTz, ignoreCase = true)
         val omDaysByDate = om.forecastDays.associateBy { it.date }
         val mergedExistingDays = primary.forecastDays.map { day ->
             val omDay = omDaysByDate[day.date]
@@ -865,9 +900,17 @@ object WeatherNetworkService {
         } else {
             primary.current
         }
+        val tzChanged = !primaryTz.equals(primaryTzRaw, ignoreCase = true)
         val enrichedLocation = primary.location.copy(
             tzId = primaryTz,
-            localtime = primary.location.localtime?.takeIf { it.isNotBlank() } ?: om.location.localtime
+            localtime = if (tzChanged) {
+                om.location.localtime?.takeIf { it.isNotBlank() }
+                    ?: SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).apply {
+                        timeZone = TimeZone.getTimeZone(primaryTz)
+                    }.format(java.util.Date())
+            } else {
+                primary.location.localtime?.takeIf { it.isNotBlank() } ?: om.location.localtime
+            }
         )
         val combinedLabel = if (extraDays.isNotEmpty() || primary.current.airQuality == null) {
             "$providerLabel + Open-Meteo"
@@ -934,7 +977,8 @@ object WeatherNetworkService {
                     name = preferredDisplayName?.takeIf { it.isNotBlank() } ?: match.name,
                     region = match.admin1.orEmpty(),
                     country = match.country.orEmpty(),
-                    county = match.admin2.orEmpty()
+                    county = match.admin2.orEmpty(),
+                    tzId = match.timezone.orEmpty()
                 )
             }
         }
@@ -949,26 +993,35 @@ object WeatherNetworkService {
         }
 
         val normProvider = provider.lowercase(Locale.ROOT).trim()
+        var preloadedOm: WeatherApiResponse? = null
+        val tzResolved = if (normProvider in setOf("yr_no", "wttr_in", "bright_sky", "seven_timer") && !isValidTimeZoneId(resolved.tzId)) {
+            preloadedOm = runCatching { fetchOpenMeteoForecastSync(resolved) }.getOrNull()
+            val omTz = preloadedOm?.location?.tzId?.trim().orEmpty()
+            if (isValidTimeZoneId(omTz)) resolved.copy(tzId = omTz) else resolved
+        } else {
+            resolved
+        }
+
         var providerNotice: String? = null
         val fallbackNote: String? = when (normProvider) {
             "yr_no" -> {
-                val yr = runCatching { fetchYrNoForecastSync(resolved) }.getOrNull()
-                if (yr != null) return@withContext complementWithOpenMeteo(yr, resolved, "yr.no (MET Norway · CC BY 4.0)")
+                val yr = runCatching { fetchYrNoForecastSync(tzResolved) }.getOrNull()
+                if (yr != null) return@withContext complementWithOpenMeteo(yr, tzResolved, "yr.no (MET Norway · CC BY 4.0)", preloadedOm)
                 "yr.no"
             }
             "wttr_in" -> {
-                val wttr = runCatching { fetchWttrInForecastSync(resolved) }.getOrNull()
-                if (wttr != null) return@withContext complementWithOpenMeteo(wttr, resolved, "wttr.in")
+                val wttr = runCatching { fetchWttrInForecastSync(tzResolved) }.getOrNull()
+                if (wttr != null) return@withContext complementWithOpenMeteo(wttr, tzResolved, "wttr.in", preloadedOm)
                 "wttr.in"
             }
             "bright_sky" -> {
-                val bs = runCatching { fetchBrightSkyForecastSync(resolved) }.getOrNull()
-                if (bs != null) return@withContext complementWithOpenMeteo(bs, resolved, "Bright Sky (DWD)")
+                val bs = runCatching { fetchBrightSkyForecastSync(tzResolved) }.getOrNull()
+                if (bs != null) return@withContext complementWithOpenMeteo(bs, tzResolved, "Bright Sky (DWD)", preloadedOm)
                 "Bright Sky"
             }
             "seven_timer" -> {
-                val st = runCatching { fetchSevenTimerForecastSync(resolved) }.getOrNull()
-                if (st != null) return@withContext complementWithOpenMeteo(st, resolved, "7Timer! (NOAA/GFS)")
+                val st = runCatching { fetchSevenTimerForecastSync(tzResolved) }.getOrNull()
+                if (st != null) return@withContext complementWithOpenMeteo(st, tzResolved, "7Timer! (NOAA/GFS)", preloadedOm)
                 "7Timer!"
             }
             "weather_api" -> {
@@ -977,7 +1030,7 @@ object WeatherNetworkService {
                     val waResult = runCatching { fetchWeatherApiForecastSync(resolved, cleanKey) }
                     val waData = waResult.getOrNull()
                     if (waData != null) {
-                        return@withContext complementWithOpenMeteo(waData, resolved, "WeatherAPI.com")
+                        return@withContext complementWithOpenMeteo(waData, resolved, "WeatherAPI.com", preloadedOm)
                     }
                     providerNotice = waResult.exceptionOrNull()?.message
                         ?: "Nie udało się pobrać danych z WeatherAPI.com."
@@ -990,7 +1043,7 @@ object WeatherNetworkService {
             else -> null
         }
 
-        val omData = reconcileDayNightWithAstro(fetchOpenMeteoForecastSync(resolved))
+        val omData = reconcileDayNightWithAstro(preloadedOm ?: fetchOpenMeteoForecastSync(resolved))
         if (fallbackNote != null) {
             omData.copy(
                 sourceLabel = "Open-Meteo (awaryjnie zamiast $fallbackNote)",
@@ -1035,7 +1088,9 @@ object WeatherNetworkService {
             val forecastDaysArr = forecastObj?.optJSONArray("forecastday")
             val alertsArr = root.optJSONObject("alerts")?.optJSONArray("alert")
 
-            val tzId = locObj?.optString("tz_id", "Europe/Warsaw")?.ifBlank { "Europe/Warsaw" } ?: "Europe/Warsaw"
+            val tzId = locObj?.optString("tz_id", "")?.trim().orEmpty().let {
+                if (isValidTimeZoneId(it)) it else resolveEffectiveTzId(coords)
+            }
             val localtime = locObj?.optString("localtime", "") ?: ""
             val name = locObj?.optString("name").takeIf { !it.isNullOrBlank() } ?: coords.name
             val region = locObj?.optString("region").takeIf { !it.isNullOrBlank() } ?: coords.region
@@ -1213,7 +1268,7 @@ object WeatherNetworkService {
         val props = root.optJSONObject("properties") ?: throw IllegalStateException("Brak właściwości w odpowiedzi yr.no.")
         val timeseries = props.optJSONArray("timeseries") ?: throw IllegalStateException("Brak danych szeregów czasowych yr.no.")
 
-        val tzId = "Europe/Warsaw"
+        val tzId = resolveEffectiveTzId(coords)
         val hoursByDate = mutableMapOf<String, MutableList<WeatherHour>>()
 
         var curTemp = 0.0
@@ -1411,7 +1466,9 @@ object WeatherNetworkService {
             ?: curObj.optJSONArray("weatherDesc")?.optJSONObject(0)?.optString("value", "Słonecznie")
             ?: "Słonecznie"
 
-        val nowHour = Calendar.getInstance(TimeZone.getTimeZone("Europe/Warsaw")).get(Calendar.HOUR_OF_DAY)
+        val tzId = resolveEffectiveTzId(coords)
+        val tz = TimeZone.getTimeZone(tzId)
+        val nowHour = Calendar.getInstance(tz).get(Calendar.HOUR_OF_DAY)
         val curIsDay = if (nowHour in 6..19) 1 else 0
         val curCond = buildConditionFromPngCode(wwoCode, curIsDay == 1, descText)
 
@@ -1508,14 +1565,13 @@ object WeatherNetworkService {
             )
         }
 
-        val tz = TimeZone.getTimeZone("Europe/Warsaw")
         val location = WeatherLocation(
             name = coords.name,
             region = coords.region,
             country = coords.country,
             lat = coords.lat,
             lon = coords.lon,
-            tzId = "Europe/Warsaw",
+            tzId = tzId,
             localtime = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).apply { timeZone = tz }.format(java.util.Date()),
             county = coords.county,
             terytPowiat = coords.terytPowiat
@@ -1531,7 +1587,7 @@ object WeatherNetworkService {
     }
 
     private fun fetchBrightSkyForecastSync(coords: ResolvedCoords): WeatherApiResponse {
-        val tzId = "Europe/Warsaw"
+        val tzId = resolveEffectiveTzId(coords)
         val tz = TimeZone.getTimeZone(tzId)
         val cal = Calendar.getInstance(tz)
         val dateFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = tz }
@@ -1709,7 +1765,7 @@ object WeatherNetworkService {
             throw IllegalStateException("Pusta prognoza 7Timer!.")
         }
 
-        val tzId = "Europe/Warsaw"
+        val tzId = resolveEffectiveTzId(coords)
         val tz = TimeZone.getTimeZone(tzId)
         val initFmt = SimpleDateFormat("yyyyMMddHH", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }
         val baseMillis = runCatching { initFmt.parse(initStr)?.time }.getOrNull() ?: System.currentTimeMillis()
