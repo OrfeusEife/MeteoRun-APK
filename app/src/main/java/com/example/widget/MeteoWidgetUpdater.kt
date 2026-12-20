@@ -14,6 +14,7 @@ object MeteoWidgetUpdater {
             launch { runCatching { MeteoMiniWidget().updateAll(context) } }
             launch { runCatching { MeteoRunWindowWidget().updateAll(context) } }
             launch { runCatching { MeteoRunWeekWidget().updateAll(context) } }
+            launch { runCatching { MeteoHourlyWidget().updateAll(context) } }
         }
     }
 }
