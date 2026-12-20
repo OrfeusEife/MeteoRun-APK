@@ -26,6 +26,7 @@ import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.provideContent
 import androidx.glance.background
 import androidx.glance.color.ColorProvider
+import androidx.glance.unit.ColorProvider as GlanceColorProvider
 import androidx.glance.layout.Alignment
 import androidx.glance.layout.Box
 import androidx.glance.layout.Column
@@ -137,7 +138,7 @@ private fun cp(c: Color) = ColorProvider(c, c)
 private fun W(
     text: String,
     size: Int,
-    color: ColorProvider = COLOR_TEXT_PRIMARY,
+    color: GlanceColorProvider = COLOR_TEXT_PRIMARY,
     bold: Boolean = false,
     maxLines: Int = 1,
     modifier: GlanceModifier = GlanceModifier
