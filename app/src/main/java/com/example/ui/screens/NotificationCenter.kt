@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -70,6 +69,7 @@ import com.example.model.NotificationSeverity
 import com.example.ui.components.MeteoSubcard
 import com.example.ui.components.ToneBadge
 import com.example.ui.theme.LocalMeteoTheme
+import com.example.ui.theme.hostAwareSystemBarsPadding
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -147,7 +147,7 @@ fun NotificationCenterDialog(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color.Black.copy(alpha = 0.55f))
-                .systemBarsPadding()
+                .then(hostAwareSystemBarsPadding(includeIme = false))
                 .padding(horizontal = 12.dp, vertical = 14.dp),
             contentAlignment = Alignment.TopCenter
         ) {

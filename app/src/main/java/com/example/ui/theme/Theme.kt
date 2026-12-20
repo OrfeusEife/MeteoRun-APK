@@ -1,13 +1,26 @@
 package com.example.ui.theme
 
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.model.SurfaceStyle
@@ -66,6 +79,36 @@ data class MeteoPalette(
 
 val LocalMeteoTheme = staticCompositionLocalOf<MeteoPalette> {
     resolveMeteoPalette(ThemeId.AUTO, SurfaceStyle.BENTO, WeatherKind.CLEAR, isNightByAstro = false)
+}
+
+/**
+ * Insets pasków systemowych i wycięcia ekranu z głównego okna Activity.
+ * Na niektórych nakładkach (np. Xiaomi HyperOS / Redmi z nawigacją 3-przyciskową)
+ * osobne okna Dialog z decorFitsSystemWindows = false otrzymują zerowy dolny inset.
+ */
+val LocalHostSystemBarPadding = compositionLocalOf<PaddingValues> {
+    PaddingValues(0.dp)
+}
+
+/**
+ * Stosuje maksimum z insetów okna głównego i lokalnego okna dialogu
+ * (bez podwójnego odstępu na standardowych urządzeniach i przy otwartej klawiaturze).
+ */
+@Composable
+fun hostAwareSystemBarsPadding(includeIme: Boolean = false): Modifier {
+    val host = LocalHostSystemBarPadding.current
+    val local = WindowInsets.systemBars.union(WindowInsets.displayCutout).asPaddingValues()
+    val dir = LocalLayoutDirection.current
+    val top = maxOf(host.calculateTopPadding(), local.calculateTopPadding())
+    val baseBottom = maxOf(host.calculateBottomPadding(), local.calculateBottomPadding())
+    val bottom = if (includeIme) {
+        maxOf(baseBottom, WindowInsets.ime.asPaddingValues().calculateBottomPadding())
+    } else {
+        baseBottom
+    }
+    val start = maxOf(host.calculateStartPadding(dir), local.calculateStartPadding(dir))
+    val end = maxOf(host.calculateEndPadding(dir), local.calculateEndPadding(dir))
+    return Modifier.padding(start = start, top = top, end = end, bottom = bottom)
 }
 
 fun resolveMeteoPalette(
@@ -428,7 +471,19 @@ fun MeteoRunTheme(
         )
     }
 
-    CompositionLocalProvider(LocalMeteoTheme provides palette) {
+    val layoutDirection = LocalLayoutDirection.current
+    val hostInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout).asPaddingValues()
+    val hostSystemBarPadding = PaddingValues(
+        start = hostInsets.calculateStartPadding(layoutDirection),
+        top = hostInsets.calculateTopPadding(),
+        end = hostInsets.calculateEndPadding(layoutDirection),
+        bottom = hostInsets.calculateBottomPadding()
+    )
+
+    CompositionLocalProvider(
+        LocalMeteoTheme provides palette,
+        LocalHostSystemBarPadding provides hostSystemBarPadding
+    ) {
         MaterialTheme(
             colorScheme = colorScheme,
             typography = meteoTypography(textScale.multiplier),

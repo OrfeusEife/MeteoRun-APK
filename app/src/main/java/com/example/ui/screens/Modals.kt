@@ -17,10 +17,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -80,6 +78,7 @@ import com.example.model.WeatherConstants
 import com.example.ui.ConfirmDialogState
 import com.example.ui.components.MeteoSubcard
 import com.example.ui.theme.LocalMeteoTheme
+import com.example.ui.theme.hostAwareSystemBarsPadding
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
@@ -102,8 +101,7 @@ fun MeteoDialogFrame(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color.Black.copy(alpha = 0.55f))
-                .systemBarsPadding()
-                .imePadding()
+                .then(hostAwareSystemBarsPadding(includeIme = true))
                 .padding(horizontal = 14.dp, vertical = 16.dp),
             contentAlignment = Alignment.Center
         ) {
@@ -832,8 +830,7 @@ fun HistoryModal(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color.Black.copy(alpha = 0.55f))
-                .systemBarsPadding()
-                .imePadding()
+                .then(hostAwareSystemBarsPadding(includeIme = true))
                 .padding(horizontal = 12.dp, vertical = 14.dp),
             contentAlignment = Alignment.Center
         ) {
