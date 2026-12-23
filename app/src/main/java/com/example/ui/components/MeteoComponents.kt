@@ -138,10 +138,13 @@ fun ToneBadge(
 ) {
     val palette = LocalMeteoTheme.current
     val (bg, fg) = when (tone) {
+        "lime" -> Color(0x264ADE80) to (if (palette.isDark) Color(0xFF4ADE80) else Color(0xFF15803D))
+        "green" -> Color(0x2616A34A) to (if (palette.isDark) Color(0xFF22C55E) else Color(0xFF166534))
         "good", "emerald" -> Color(0x2210B981) to (if (palette.isDark) Color(0xFF34D399) else Color(0xFF047857))
         "ok", "sky" -> Color(0x220EA5E9) to (if (palette.isDark) Color(0xFF38BDF8) else Color(0xFF0369A1))
         "warn", "amber" -> Color(0x26F59E0B) to (if (palette.isDark) Color(0xFFFBBF24) else Color(0xFFB45309))
         "orange" -> Color(0x26F97316) to (if (palette.isDark) Color(0xFFFB923C) else Color(0xFFC2410C))
+        "darkred" -> Color(0x30B91C1C) to (if (palette.isDark) Color(0xFFEF4444) else Color(0xFF7F1D1D))
         "bad", "red", "rose", "danger" -> Color(0x26EF4444) to (if (palette.isDark) Color(0xFFF87171) else Color(0xFFB91C1C))
         "neutral" -> palette.surfaceMuted to palette.textSecondary
         else -> palette.accentSoft to palette.accent

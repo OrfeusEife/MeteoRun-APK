@@ -927,12 +927,12 @@ object RunnerMath {
     fun getAirQualityAssessment(aqi: Int, pm25: Double?, pm10: Double?): AirQualityAssessment {
         val safeAqi = aqi.coerceIn(1, 6)
         val (label, tone, guidance) = when (safeAqi) {
-            1 -> Triple("Dobra", "emerald", "Model wskazuje czyste powietrze — odpowiednie warunki na każdy typ treningu.")
-            2 -> Triple("Akceptowalna", "sky", "Korzystne warunki z modelu. Osoby szczególnie wrażliwe mogą skrócić najmocniejsze akcenty.")
-            3 -> Triple("Umiarkowana", "amber", "Umiarkowany indeks US EPA (obejmuje pyły PM oraz ozon O₃ — latem częsty przy słońcu). Wybieraj tereny zielone.")
-            4 -> Triple("Podwyższona", "orange", "Model wskazuje podwyższone zanieczyszczenie (pyły lub ozon) — rozważ spokojniejsze tempo (Z1/Z2) z dala od ulic.")
-            5 -> Triple("Zła", "red", "Model wskazuje słabą jakość powietrza — ogranicz ciężki wysiłek na zewnątrz lub przenieś trening pod dach.")
-            else -> Triple("Bardzo zła", "red", "Model wskazuje bardzo wysokie zanieczyszczenie — zdecydowanie rozważ trening pod dachem (odczyt modelowy, nie komunikat RSO).")
+            1 -> Triple("Świetne", "lime", "Model wskazuje czyste powietrze — odpowiednie warunki na każdy typ treningu.")
+            2 -> Triple("Dobre", "green", "Korzystne warunki z modelu. Osoby szczególnie wrażliwe mogą skrócić najmocniejsze akcenty.")
+            3 -> Triple("Przeciętne", "amber", "Przeciętny indeks US EPA (obejmuje pyły PM oraz ozon O₃ — latem częsty przy słońcu). Wybieraj tereny zielone.")
+            4 -> Triple("Słabe", "orange", "Model wskazuje podwyższone zanieczyszczenie (pyły lub ozon) — rozważ spokojniejsze tempo (Z1/Z2) z dala od ulic.")
+            5 -> Triple("Złe", "red", "Model wskazuje słabą jakość powietrza — ogranicz ciężki wysiłek na zewnątrz lub przenieś trening pod dach.")
+            else -> Triple("Fatalne", "darkred", "Model wskazuje bardzo wysokie zanieczyszczenie — zdecydowanie rozważ trening pod dachem (odczyt modelowy, nie komunikat RSO).")
         }
         val pm25Note = when {
             pm25 == null -> "Brak odczytu"

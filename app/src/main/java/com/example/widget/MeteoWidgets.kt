@@ -305,7 +305,8 @@ data class WidgetHourlySlot(
     val isDay: Boolean = true,
     val condText: String = "",
     val cdnUrl: String = "",
-    val iconBitmap: Bitmap? = null
+    val iconBitmap: Bitmap? = null,
+    val windKph: Int = 0
 )
 
 private fun widgetIcon(bitmap: Bitmap?, iconRes: Int): ImageProvider =
@@ -359,7 +360,8 @@ object WidgetHourlyHelper {
                 code = h.condition.code,
                 isDay = h.isDay == 1,
                 condText = RunnerMath.translateWeatherCondition(h.condition.code, h.isDay == 1, h.condition.text),
-                cdnUrl = h.condition.icon
+                cdnUrl = h.condition.icon,
+                windKph = h.windKph.roundToInt()
             )
         }
     }
@@ -1018,6 +1020,7 @@ class MeteoWeatherWidget : GlanceAppWidget() {
 
                     // Dolny pasek RSO / Ostrzeżeń (zawsze w 1 linii; czerwone tło dla pilnego ALERT RCB)
                     val isRcbBar = rsoLevel == WidgetAlertHelper.LEVEL_RCB
+                    val clearBg = ColorProvider(Color.Transparent, Color.Transparent)
                     val barBg = ColorProvider(Color(0x52EF4444), Color(0x52EF4444))
                     val rowMod = if (isRcbBar) {
                         GlanceModifier
@@ -1026,7 +1029,11 @@ class MeteoWeatherWidget : GlanceAppWidget() {
                             .background(barBg)
                             .padding(horizontal = 8.dp, vertical = 4.dp)
                     } else {
-                        GlanceModifier.fillMaxWidth()
+                        GlanceModifier
+                            .fillMaxWidth()
+                            .cornerRadius(0.dp)
+                            .background(clearBg)
+                            .padding(horizontal = 0.dp, vertical = 0.dp)
                     }
                     Row(
                         modifier = rowMod,
@@ -1467,6 +1474,7 @@ class MeteoRunnerWidget : GlanceAppWidget() {
                         )
                         Spacer(GlanceModifier.width(6.dp))
                         val isRcbBadge = rsoLevel == WidgetAlertHelper.LEVEL_RCB
+                        val clearBadgeBg = ColorProvider(Color.Transparent, Color.Transparent)
                         val badgeRowMod = if (isRcbBadge) {
                             GlanceModifier
                                 .cornerRadius(8.dp)
@@ -1474,6 +1482,9 @@ class MeteoRunnerWidget : GlanceAppWidget() {
                                 .padding(horizontal = 6.dp, vertical = 2.dp)
                         } else {
                             GlanceModifier
+                                .cornerRadius(0.dp)
+                                .background(clearBadgeBg)
+                                .padding(horizontal = 0.dp, vertical = 0.dp)
                         }
                         Row(
                             modifier = badgeRowMod,

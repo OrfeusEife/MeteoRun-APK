@@ -579,7 +579,9 @@ object MeteoBackgroundScheduler {
             com.example.widget.MeteoMiniWidgetReceiver::class.java,
             com.example.widget.MeteoRunWindowWidgetReceiver::class.java,
             com.example.widget.MeteoRunWeekWidgetReceiver::class.java,
-            com.example.widget.MeteoHourlyWidgetReceiver::class.java
+            com.example.widget.MeteoHourlyWidgetReceiver::class.java,
+            com.example.widget.MeteoDailyWidgetReceiver::class.java,
+            com.example.widget.MeteoSunWidgetReceiver::class.java
         ).any { receiver ->
             runCatching {
                 appWidgetManager.getAppWidgetIds(ComponentName(context.applicationContext, receiver)).isNotEmpty()

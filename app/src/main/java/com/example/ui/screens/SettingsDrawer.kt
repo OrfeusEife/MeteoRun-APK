@@ -40,6 +40,7 @@ import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.RotateLeft
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material.icons.filled.UploadFile
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.foundation.Image
@@ -1399,13 +1400,46 @@ private fun DataSettingsTab(
                 }
             }
         }
+        Spacer(Modifier.height(10.dp))
+        val hasForeignAlerts = weatherProvider == "weather_api" && weatherApiKey.isNotBlank()
+        MeteoSubcard(
+            modifier = Modifier.fillMaxWidth(),
+            bgColorOverride = if (hasForeignAlerts) palette.statusGood.copy(alpha = 0.12f) else palette.statusWarn.copy(alpha = 0.14f),
+            borderColorOverride = if (hasForeignAlerts) palette.statusGood.copy(alpha = 0.45f) else palette.statusWarn.copy(alpha = 0.5f),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Warning,
+                    contentDescription = null,
+                    tint = if (hasForeignAlerts) palette.statusGood else palette.statusWarn,
+                    modifier = Modifier.size(18.dp).padding(top = 1.dp)
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = if (hasForeignAlerts) "Alerty poza Polską aktywne (WeatherAPI)" else "Alerty i ostrzeżenia poza Polską",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = if (hasForeignAlerts) palette.statusGood else palette.statusWarn
+                    )
+                    Text(
+                        text = "W Polsce ostrzeżenia IMGW, RCB i RSO działają z każdym dostawcą. Poza granicami Polski alerty pogodowe wymagają wyboru WeatherAPI i wpisania własnego klucza API — bez niego ostrzeżenia zagraniczne nie będą dostępne.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.textSecondary
+                    )
+                }
+            }
+        }
     }
 
     MeteoSubcard(modifier = Modifier.fillMaxWidth()) {
-        Text("Klucz WeatherAPI (opcjonalnie)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = palette.textPrimary)
+        Text("Klucz WeatherAPI (alerty poza Polską)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = palette.textPrimary)
         Spacer(Modifier.height(4.dp))
         Text(
-            text = "Wpisz klucz z weatherapi.com, aby używać WeatherAPI jako głównego źródła prognozy. Dalsze dni dopełniane są z Open-Meteo.",
+            text = "Wpisz darmowy klucz z weatherapi.com, aby korzystać z WeatherAPI oraz otrzymywać ostrzeżenia i alerty pogodowe również poza Polską. Dalsze dni dopełniane są z Open-Meteo.",
             style = MaterialTheme.typography.bodySmall,
             color = palette.textSecondary
         )

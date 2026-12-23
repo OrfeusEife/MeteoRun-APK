@@ -508,7 +508,7 @@ class MeteoViewModel(application: Application) : AndroidViewModel(application) {
                 showToast(if (isRcb) "ALERT RCB: $cleanMsg" else "$title: $cleanMsg")
                 if (isRcb && !playedRcbSound && uiState.value.prefs.notifySoundEnabled) {
                     playedRcbSound = true
-                    NotificationSoundPlayer.play(uiState.value.prefs.notifySoundPreset, NotificationSeverity.DANGER, force = true)
+                    NotificationSoundPlayer.playRcbAlertSound(appContext)
                 }
             }
         }

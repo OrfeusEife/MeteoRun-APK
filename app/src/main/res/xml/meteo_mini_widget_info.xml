@@ -6,6 +6,7 @@
     android:minResizeHeight="40dp"
     android:targetCellWidth="2"
     android:targetCellHeight="1"
+    android:description="@string/widget_desc_mini"
     android:updatePeriodMillis="1800000"
     android:initialLayout="@layout/widget_loading_layout"
     android:resizeMode="horizontal|vertical"

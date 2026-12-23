@@ -193,6 +193,9 @@ private fun HourlyWidgetContent(context: Context, d: HourlyWidgetData, size: DpS
                                 .padding(horizontal = 5.dp, vertical = 1.dp)
                         } else {
                             GlanceModifier
+                                .cornerRadius(0.dp)
+                                .background(ColorProvider(Color.Transparent, Color.Transparent))
+                                .padding(horizontal = 0.dp, vertical = 0.dp)
                         }
                         Row(modifier = pillMod, verticalAlignment = Alignment.Vertical.CenterVertically) {
                             Box(modifier = GlanceModifier.size(7.dp).background(dotColor).cornerRadius(4.dp)) {}
@@ -283,6 +286,13 @@ private fun HourlyWidgetContent(context: Context, d: HourlyWidgetData, size: DpS
                                     Text(
                                         text = slot.precipHint,
                                         style = TextStyle(color = COLOR_BRAND_ACCENT, fontSize = 8.sp),
+                                        maxLines = 1
+                                    )
+                                }
+                                if (roomy && slot.windKph > 0) {
+                                    Text(
+                                        text = "${slot.windKph} km/h",
+                                        style = TextStyle(color = COLOR_TEXT_MUTED, fontSize = 8.sp),
                                         maxLines = 1
                                     )
                                 }

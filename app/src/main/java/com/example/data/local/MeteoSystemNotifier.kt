@@ -5,8 +5,10 @@ import android.annotation.SuppressLint
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -32,7 +34,9 @@ object MeteoSystemNotifier {
 
     const val CHANNEL_ONGOING = "meteorun_ongoing_weather"
     const val CHANNEL_PUSH_ALERTS = "meteorun_push_alerts"
-    const val CHANNEL_RCB_CRITICAL = "meteorun_rcb_critical"
+    const val CHANNEL_RCB_CRITICAL = "meteorun_rcb_critical_v3"
+    private const val LEGACY_CHANNEL_RCB_CRITICAL = "meteorun_rcb_critical"
+    private const val LEGACY_CHANNEL_RCB_CRITICAL_V2 = "meteorun_rcb_critical_v2"
 
     const val ONGOING_NOTIFICATION_ID = 4101
     private const val PUSH_NOTIFICATION_BASE_ID = 4200
@@ -86,20 +90,26 @@ object MeteoSystemNotifier {
             setSound(defaultSound, audioAttrs)
         }
 
+        runCatching { nm.deleteNotificationChannel(LEGACY_CHANNEL_RCB_CRITICAL) }
+        runCatching { nm.deleteNotificationChannel(LEGACY_CHANNEL_RCB_CRITICAL_V2) }
+
+        val rcbSoundUri = Uri.parse(
+            "${ContentResolver.SCHEME_ANDROID_RESOURCE}://${context.packageName}/${R.raw.rcb_alert}"
+        )
         val rcbChannel = NotificationChannel(
             CHANNEL_RCB_CRITICAL,
-            "Alerty RCB (priorytet)",
+            "Alerty RCB (syrena)",
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
-            description = "Ważne komunikaty bezpieczeństwa i alerty RCB z RSO."
+            description = "Ważne komunikaty bezpieczeństwa i alerty RCB z powtarzaną syreną aż do odczytania lub odrzucenia."
             enableVibration(true)
+            vibrationPattern = longArrayOf(0, 600, 250, 600, 250, 800)
             lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
-            val defaultSound = android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_NOTIFICATION)
             val audioAttrs = android.media.AudioAttributes.Builder()
-                .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION)
+                .setUsage(android.media.AudioAttributes.USAGE_ALARM)
                 .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
                 .build()
-            setSound(defaultSound, audioAttrs)
+            setSound(rcbSoundUri, audioAttrs)
         }
 
         nm.createNotificationChannel(ongoingChannel)
@@ -351,12 +361,30 @@ object MeteoSystemNotifier {
             .setSilent(!soundEnabled)
             .setOnlyAlertOnce(!isRcb)
             .setPriority(if (urgent || isRcb) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
-            .setCategory(if (urgent || isRcb) NotificationCompat.CATEGORY_EVENT else NotificationCompat.CATEGORY_RECOMMENDATION)
+            .setCategory(
+                when {
+                    isRcb -> NotificationCompat.CATEGORY_ALARM
+                    urgent -> NotificationCompat.CATEGORY_EVENT
+                    else -> NotificationCompat.CATEGORY_RECOMMENDATION
+                }
+            )
             .setVisibility(if (isRcb) NotificationCompat.VISIBILITY_PUBLIC else NotificationCompat.VISIBILITY_PRIVATE)
             .setContentIntent(buildMainPendingIntent(context, openTabWire, alertKey, alertTitle, noticeTitle, noticeMessage))
 
+        if (isRcb && soundEnabled) {
+            val rcbSoundUri = Uri.parse(
+                "${ContentResolver.SCHEME_ANDROID_RESOURCE}://${context.packageName}/${R.raw.rcb_alert}"
+            )
+            builder.setSound(rcbSoundUri, android.media.AudioManager.STREAM_ALARM)
+        }
+
+        val notification = builder.build()
+        if (isRcb && soundEnabled) {
+            notification.flags = notification.flags or android.app.Notification.FLAG_INSISTENT
+        }
+
         runCatching {
-            NotificationManagerCompat.from(context).notify(notificationId, builder.build())
+            NotificationManagerCompat.from(context).notify(notificationId, notification)
         }
     }
 }

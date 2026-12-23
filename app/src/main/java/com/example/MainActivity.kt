@@ -1,7 +1,10 @@
 package com.example
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
+import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -173,6 +176,11 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        val systemNight = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        val defaultBg = if (systemNight) 0xFF0B1120.toInt() else 0xFFEEF4F9.toInt()
+        val bootBg = getSharedPreferences("meteorun_boot_theme", Context.MODE_PRIVATE)
+            .getInt("boot_bg_color", defaultBg)
+        window.setBackgroundDrawable(ColorDrawable(bootBg))
         super.onCreate(savedInstanceState)
         pendingExternalNav.value = extractNavFromIntent(intent)
         enableEdgeToEdge()
@@ -350,8 +358,18 @@ fun MeteoRunApp(
         val palette = LocalMeteoTheme.current
         val context = LocalContext.current
         val isHeaderDark = remember(palette.headerBg) { palette.headerBg.luminance() < 0.5f }
-        LaunchedEffect(isHeaderDark) {
+        LaunchedEffect(isHeaderDark, palette.isDark, palette.isAmoled) {
             val activity = context as? ComponentActivity ?: return@LaunchedEffect
+            val bootColor = when {
+                palette.isAmoled -> 0xFF000000.toInt()
+                palette.isDark -> 0xFF0B1120.toInt()
+                else -> 0xFFEEF4F9.toInt()
+            }
+            activity.getSharedPreferences("meteorun_boot_theme", Context.MODE_PRIVATE)
+                .edit()
+                .putInt("boot_bg_color", bootColor)
+                .apply()
+            activity.window.setBackgroundDrawable(ColorDrawable(bootColor))
             val barStyle = if (isHeaderDark) {
                 SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
             } else {

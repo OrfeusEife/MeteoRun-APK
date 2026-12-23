@@ -4,8 +4,10 @@ import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
+import android.media.MediaPlayer
 import android.media.ToneGenerator
 import android.util.Log
+import com.example.R
 import com.example.model.NotificationSeverity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -54,6 +56,73 @@ object NotificationSoundPlayer {
 
     @Volatile
     private var currentJob: Job? = null
+
+    @Volatile
+    private var activeRcbPlayer: MediaPlayer? = null
+
+    private const val RCB_REPEAT_COUNT = 3
+
+    fun stopRcbAlertSound() {
+        runCatching {
+            activeRcbPlayer?.stop()
+            activeRcbPlayer?.release()
+        }
+        activeRcbPlayer = null
+    }
+
+    fun playRcbAlertSound(context: Context? = appContext) {
+        val ctx = context?.applicationContext ?: return
+        currentJob?.cancel()
+        stopRcbAlertSound()
+        currentJob = scope.launch {
+            try {
+                val player = MediaPlayer()
+                val resFd = ctx.resources.openRawResourceFd(R.raw.rcb_alert)
+                if (resFd == null) {
+                    player.release()
+                    play(NotificationSoundPreset.ALERT, NotificationSeverity.DANGER, force = true)
+                    return@launch
+                }
+                resFd.use { afd ->
+                    player.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
+                }
+                player.setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ALARM)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
+                )
+                var remainingPlays = RCB_REPEAT_COUNT - 1
+                player.setOnCompletionListener { mp ->
+                    if (remainingPlays > 0 && activeRcbPlayer === mp) {
+                        remainingPlays--
+                        runCatching {
+                            mp.seekTo(0)
+                            mp.start()
+                        }.onFailure {
+                            runCatching { mp.release() }
+                            if (activeRcbPlayer === mp) activeRcbPlayer = null
+                        }
+                    } else {
+                        runCatching { mp.release() }
+                        if (activeRcbPlayer === mp) activeRcbPlayer = null
+                    }
+                }
+                player.setOnErrorListener { mp, _, _ ->
+                    runCatching { mp.release() }
+                    if (activeRcbPlayer === mp) activeRcbPlayer = null
+                    true
+                }
+                activeRcbPlayer = player
+                player.prepare()
+                player.start()
+            } catch (e: Exception) {
+                Log.w(TAG, "RCB alert sound playback failed", e)
+                stopRcbAlertSound()
+                playFallbackTone(NotificationSeverity.DANGER)
+            }
+        }
+    }
 
     private data class ToneNote(
         val freqHz: Double,

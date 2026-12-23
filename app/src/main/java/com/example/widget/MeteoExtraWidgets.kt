@@ -43,10 +43,13 @@ import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider as GlanceColorProvider
 import com.example.R
+import com.example.data.local.AppDatabase
+import com.example.data.local.MeteoLocalRepository
 import com.example.data.local.PreferencesRepository
 import com.example.data.local.UserPreferencesState
 import com.example.data.local.WeatherCacheStore
 import com.example.domain.RunnerMath
+import com.example.domain.TrainingLoad
 import com.example.model.MobileTabId
 import com.example.ui.components.loadWeatherIconBitmap
 import com.example.ui.components.peekWeatherIconBitmap
@@ -80,7 +83,20 @@ internal data class ExtraWidgetData(
     val rsoLevel: Int,
     val rsoDot: Color,
     val rsoBadge: String,
-    val rsoTitle: String
+    val rsoTitle: String,
+    val vo2Text: String = "–",
+    val vo2DeltaText: String = "",
+    val vo2DeltaPositive: Boolean? = null,
+    val marathonShapePct: Int = 0,
+    val ctl: Int = 0,
+    val ctlDelta7Text: String = "",
+    val weeklyTargetKm: Int = 40,
+    val weeklyProgressPct: Int = 0,
+    val uv: Int = 0,
+    val airAdvice: String = "",
+    val gearSummary: String = "",
+    val weeklyDailyKm: List<Double> = emptyList(),
+    val todayWeekdayIndex: Int = 0
 )
 
 private fun fmt1(v: Double?): String =
@@ -90,7 +106,8 @@ private suspend fun loadExtraData(
     context: Context,
     prefs: UserPreferencesState,
     withIcon: Boolean,
-    loadBitmaps: Boolean
+    loadBitmaps: Boolean,
+    includeTrainingMetrics: Boolean = false
 ): ExtraWidgetData {
     val cached = WeatherCacheStore.readWeather(context)
         ?.takeIf { WeatherCacheStore.matchesTarget(it, prefs.weatherProvider, prefs.lastCity, prefs.lastCoords) }
@@ -112,6 +129,103 @@ private suspend fun loadExtraData(
     val runner = resolveWidgetRunnerInsight(prefs, cached)
     val runs = prefs.lastWeeklyRunsCount
     val rsoLevel = prefs.lastWeatherRsoLevel
+
+    var vo2Text = "–"
+    var vo2DeltaText = ""
+    var vo2DeltaPositive: Boolean? = null
+    var marathonShapePct = 0
+    var ctl = 0
+    var ctlDelta7Text = ""
+    var weeklyTargetKm = 40
+    var weeklyProgressPct = ((prefs.lastWeeklyKm / 40.0) * 100.0).roundToInt().coerceIn(0, 999)
+    var weeklyDailyKm: List<Double> = List(7) { 0.0 }
+    val todayCal = java.util.Calendar.getInstance()
+    val todayDow = when (todayCal.get(java.util.Calendar.DAY_OF_WEEK)) {
+        java.util.Calendar.MONDAY -> 0
+        java.util.Calendar.TUESDAY -> 1
+        java.util.Calendar.WEDNESDAY -> 2
+        java.util.Calendar.THURSDAY -> 3
+        java.util.Calendar.FRIDAY -> 4
+        java.util.Calendar.SATURDAY -> 5
+        else -> 6
+    }
+
+    if (includeTrainingMetrics) {
+        val allRuns = runCatching {
+            MeteoLocalRepository(AppDatabase.getInstance(context)).runs.first()
+        }.getOrDefault(emptyList())
+        val analysis = runCatching {
+            TrainingLoad.calculateRunalyzeAnalysis(allRuns, prefs.profile, trendDays = 90)
+        }.getOrNull()
+        val weekStart = java.util.Calendar.getInstance().apply {
+            set(java.util.Calendar.HOUR_OF_DAY, 0)
+            set(java.util.Calendar.MINUTE, 0)
+            set(java.util.Calendar.SECOND, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+            add(java.util.Calendar.DAY_OF_MONTH, -todayDow)
+        }
+        val buckets = DoubleArray(7)
+        val weekStartMs = weekStart.timeInMillis
+        val weekEndMs = weekStartMs + 7L * 86_400_000L
+        allRuns.forEach { r ->
+            val d = RunnerMath.parseRunDate(r.date) ?: return@forEach
+            val ms = d.time
+            if (ms in weekStartMs until weekEndMs) {
+                val idx = ((ms - weekStartMs) / 86_400_000L).toInt().coerceIn(0, 6)
+                buckets[idx] += r.km
+            }
+        }
+        weeklyDailyKm = buckets.toList()
+        val metrics = analysis?.first
+        val trend = analysis?.second.orEmpty()
+        val effVo2 = metrics?.effectiveVo2max
+        if (effVo2 != null) {
+            vo2Text = String.format(Locale.US, "%.1f", effVo2).replace('.', ',')
+        }
+        val latestPt = trend.lastOrNull { it.vo2max != null }?.vo2max
+        val earlierPt = trend.dropLast(25).lastOrNull { it.vo2max != null }?.vo2max
+            ?: trend.firstOrNull { it.vo2max != null }?.vo2max
+        if (latestPt != null && earlierPt != null) {
+            val delta = latestPt - earlierPt
+            if (kotlin.math.abs(delta) >= 0.05) {
+                val sign = if (delta > 0) "+" else ""
+                vo2DeltaText = "$sign${String.format(Locale.US, "%.1f", delta).replace('.', ',')}"
+                vo2DeltaPositive = delta >= 0.0
+            }
+        }
+        if (metrics != null) {
+            marathonShapePct = metrics.marathonShapePct
+            ctl = metrics.ctl
+            ctlDelta7Text = when {
+                metrics.ctlDelta7 > 0 -> "+${metrics.ctlDelta7}"
+                metrics.ctlDelta7 < 0 -> "${metrics.ctlDelta7}"
+                else -> ""
+            }
+        }
+        val targetDouble = ((effVo2 ?: 45.0) * 1.4).coerceIn(40.0, 110.0)
+        weeklyTargetKm = targetDouble.roundToInt()
+        weeklyProgressPct = if (targetDouble > 0.0) {
+            ((prefs.lastWeeklyKm / targetDouble) * 100.0).roundToInt().coerceIn(0, 999)
+        } else 0
+    }
+
+    val uv = (cached?.current?.uv ?: 0.0).roundToInt().coerceAtLeast(0)
+    val airAdvice = when (aqi) {
+        1, 2 -> "Świetne warunki na bieg i tempo"
+        3 -> "OK na lekki bieg — ogranicz interwały"
+        4 -> "Lepiej skrócić bieg lub wybrać bieżnię"
+        5, 6 -> "Smog — przenieś trening do domu"
+        else -> ""
+    }
+    val gear = RunnerMath.getRunningGear(
+        feelsLike = prefs.lastWeatherFeelsLikeC,
+        precipMm = prefs.lastWeatherPrecipMm,
+        windKph = prefs.lastWeatherWindKph,
+        isDay = isDay
+    )
+    val accShort = gear.acc.takeUnless { it == "Brak dodatkowych" }?.let { " · $it" }.orEmpty()
+    val gearSummary = "${gear.top}$accShort"
+
     return ExtraWidgetData(
         city = prefs.lastCity.ifBlank { "Warszawa" },
         temp = prefs.lastWeatherTempC.roundToInt(),
@@ -137,13 +251,30 @@ private suspend fun loadExtraData(
             com.example.data.network.RsoService.stripRedundantRcbPrefix(prefs.lastWeatherRsoTitle).ifBlank { "Alert RCB" }
         } else {
             prefs.lastWeatherRsoTitle.ifBlank { "Alert" }
-        }
+        },
+        vo2Text = vo2Text,
+        vo2DeltaText = vo2DeltaText,
+        vo2DeltaPositive = vo2DeltaPositive,
+        marathonShapePct = marathonShapePct,
+        ctl = ctl,
+        ctlDelta7Text = ctlDelta7Text,
+        weeklyTargetKm = weeklyTargetKm,
+        weeklyProgressPct = weeklyProgressPct,
+        uv = uv,
+        airAdvice = airAdvice,
+        gearSummary = gearSummary,
+        weeklyDailyKm = weeklyDailyKm,
+        todayWeekdayIndex = todayDow
     )
 }
 
 private val AQI_COLORS = listOf(
-    Color(0xFF34D399), Color(0xFF38BDF8), Color(0xFFFBBF24),
-    Color(0xFFFB923C), Color(0xFFF87171), Color(0xFFEF4444)
+    Color(0xFF4ADE80), // 1: jasno zielona
+    Color(0xFF16A34A), // 2: ciemno zielona
+    Color(0xFFFACC15), // 3: żółta
+    Color(0xFFFB923C), // 4: pomarańczowa
+    Color(0xFFEF4444), // 5: czerwona
+    Color(0xFFB91C1C)  // 6: ciemnoczerwona
 )
 
 private fun aqiColor(index: Int?): Color = index?.let { AQI_COLORS[(it - 1).coerceIn(0, 5)] } ?: Color(0xFF94A3B8)
@@ -182,16 +313,23 @@ private fun WIcon(d: ExtraWidgetData, dp: Int) {
 
 @Composable
 private fun AqiBar(index: Int?) {
+    // Jetpack Glance ogranicza Row do 10 dzieci — 6 Boxów bez osobnych Spacerów gwarantuje wyświetlenie wszystkich 6 stopni.
     Row(modifier = GlanceModifier.fillMaxWidth().height(6.dp)) {
         for (i in 1..6) {
             val base = AQI_COLORS[i - 1]
             val c = when {
                 index == null -> Color(0x33FFFFFF)
                 i == index -> base
-                else -> base.copy(alpha = 0.28f)
+                else -> base.copy(alpha = 0.34f)
             }
-            Box(modifier = GlanceModifier.defaultWeight().height(6.dp).background(c).cornerRadius(3.dp)) {}
-            if (i < 6) Spacer(GlanceModifier.width(2.dp))
+            Box(
+                modifier = GlanceModifier
+                    .defaultWeight()
+                    .height(6.dp)
+                    .padding(end = if (i < 6) 2.dp else 0.dp)
+            ) {
+                Box(modifier = GlanceModifier.fillMaxSize().background(cp(c)).cornerRadius(3.dp)) {}
+            }
         }
     }
 }
@@ -240,6 +378,9 @@ private fun AlertInline(d: ExtraWidgetData, fontSize: Int = 10, fullTitle: Boole
             .padding(horizontal = 6.dp, vertical = 2.dp)
     } else {
         GlanceModifier
+            .cornerRadius(0.dp)
+            .background(cp(Color.Transparent))
+            .padding(horizontal = 0.dp, vertical = 0.dp)
     }
     Row(modifier = mod, verticalAlignment = Alignment.Vertical.CenterVertically) {
         Box(modifier = GlanceModifier.size(7.dp).background(cp(d.rsoDot)).cornerRadius(4.dp)) {}
@@ -311,7 +452,8 @@ private fun WidgetShell(
 /** Baza: natychmiastowy render z pamięci podręcznej/wektorów, potem dogranie pełnej bitmapy ikony. */
 internal abstract class ExtraMeteoWidget(
     sizes: Set<DpSize>,
-    private val withIcon: Boolean
+    private val withIcon: Boolean,
+    private val includeTrainingMetrics: Boolean = false
 ) : GlanceAppWidget() {
     override val sizeMode: SizeMode = SizeMode.Exact
 
@@ -321,7 +463,13 @@ internal abstract class ExtraMeteoWidget(
     @OptIn(ExperimentalCoroutinesApi::class)
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val repo = PreferencesRepository(context)
-        val initial = loadExtraData(context, repo.preferencesFlow.first(), withIcon, loadBitmaps = false)
+        val initial = loadExtraData(
+            context,
+            repo.preferencesFlow.first(),
+            withIcon,
+            loadBitmaps = false,
+            includeTrainingMetrics = includeTrainingMetrics
+        )
         var isFirst = true
         val flow = repo.preferencesFlow
             .distinctUntilChanged(::sameWidgetRelevantPrefs)
@@ -331,11 +479,25 @@ internal abstract class ExtraMeteoWidget(
                         isFirst = false
                         initial
                     } else {
-                        loadExtraData(context, prefs, withIcon, loadBitmaps = false)
+                        loadExtraData(
+                            context,
+                            prefs,
+                            withIcon,
+                            loadBitmaps = false,
+                            includeTrainingMetrics = includeTrainingMetrics
+                        )
                     }
                     emit(fast)
                     if (withIcon && fast.iconBitmap == null) {
-                        emit(loadExtraData(context, prefs, withIcon = true, loadBitmaps = true))
+                        emit(
+                            loadExtraData(
+                                context,
+                                prefs,
+                                withIcon = true,
+                                loadBitmaps = true,
+                                includeTrainingMetrics = includeTrainingMetrics
+                            )
+                        )
                     }
                 }
             }
@@ -712,6 +874,10 @@ internal class MeteoRunWindowWidget : ExtraMeteoWidget(
                         )
                     }
                     Spacer(GlanceModifier.defaultWeight())
+                    if (d.gearSummary.isNotBlank()) {
+                        W("Ubiór: ${d.gearSummary}", 10, COLOR_TEXT_SECONDARY, maxLines = 1)
+                        Spacer(GlanceModifier.height(3.dp))
+                    }
                     AlertInline(d, fontSize = 11, fullTitle = true)
                 } else {
                     Spacer(GlanceModifier.defaultWeight())
@@ -749,14 +915,44 @@ internal class MeteoRunWindowWidget : ExtraMeteoWidget(
 }
 
 // ---------------------------------------------------------------- Biegacz: tydzień
+@Composable
+private fun WeeklyProgressBar(progressPct: Int) {
+    val widthPx = 480
+    val heightPx = 14
+    val bmp = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
+    val canvas = android.graphics.Canvas(bmp)
+    val trackPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0x33FFFFFF
+    }
+    val fillPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        color = if (progressPct >= 100) 0xFF4ADE80.toInt() else 0xFF38BDF8.toInt()
+    }
+    val r = heightPx / 2f
+    canvas.drawRoundRect(0f, 0f, widthPx.toFloat(), heightPx.toFloat(), r, r, trackPaint)
+    val frac = (progressPct.coerceIn(0, 100) / 100f)
+    if (frac > 0.01f) {
+        val fillW = (widthPx * frac).coerceAtLeast(heightPx.toFloat())
+        canvas.drawRoundRect(0f, 0f, fillW, heightPx.toFloat(), r, r, fillPaint)
+    }
+    Image(
+        provider = ImageProvider(bmp),
+        contentDescription = "Postęp $progressPct%",
+        contentScale = androidx.glance.layout.ContentScale.FillBounds,
+        modifier = GlanceModifier.fillMaxWidth().height(6.dp)
+    )
+}
+
 internal class MeteoRunWeekWidget : ExtraMeteoWidget(
     setOf(DpSize(110.dp, 110.dp), DpSize(250.dp, 110.dp), DpSize(250.dp, 200.dp)),
-    withIcon = false
+    withIcon = false,
+    includeTrainingMetrics = true
 ) {
     @Composable
     override fun Content(context: Context, d: ExtraWidgetData, size: DpSize) {
         val small = size.width < 200.dp
         val tall = size.height >= 125.dp
+        val extraTall = size.height >= 180.dp
+        val progressColor = cp(if (d.weeklyProgressPct >= 100) Color(0xFF4ADE80) else Color(0xFF38BDF8))
         WidgetShell(context, d.bgRes, MobileTabId.SPORT) {
             if (small) {
                 Row(verticalAlignment = Alignment.Vertical.CenterVertically) {
@@ -769,8 +965,20 @@ internal class MeteoRunWeekWidget : ExtraMeteoWidget(
                     W("Ten tydzień", 11, COLOR_BRAND_ACCENT, bold = true)
                 }
                 Spacer(GlanceModifier.defaultWeight())
-                W("${d.weeklyKm} km", 24, bold = true)
-                W("${d.weeklyRuns} biegów", 11, COLOR_TEXT_SECONDARY)
+                W("${d.weeklyKm} km", 22, bold = true)
+                W("${d.weeklyRuns} biegów · ${d.weeklyProgressPct}% celu", 10, COLOR_TEXT_SECONDARY)
+                Spacer(GlanceModifier.height(5.dp))
+                WeeklyProgressBar(d.weeklyProgressPct)
+                Spacer(GlanceModifier.height(5.dp))
+                Row(verticalAlignment = Alignment.Vertical.CenterVertically) {
+                    W("VO₂max ", 10, COLOR_TEXT_MUTED)
+                    W(d.vo2Text, 11, COLOR_TEXT_PRIMARY, bold = true)
+                    if (d.vo2DeltaText.isNotBlank()) {
+                        val dc = if (d.vo2DeltaPositive == true) Color(0xFF4ADE80) else Color(0xFFF87171)
+                        Spacer(GlanceModifier.width(4.dp))
+                        W(d.vo2DeltaText, 10, cp(dc), bold = true)
+                    }
+                }
             } else {
                 Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.Vertical.CenterVertically) {
                     Image(
@@ -788,43 +996,120 @@ internal class MeteoRunWeekWidget : ExtraMeteoWidget(
                 Row(modifier = GlanceModifier.fillMaxWidth()) {
                     Column(modifier = GlanceModifier.defaultWeight()) {
                         W("Dystans", 10, COLOR_TEXT_MUTED)
-                        W("${d.weeklyKm} km", 22, bold = true)
+                        W("${d.weeklyKm} km", 21, bold = true)
                     }
                     Column(modifier = GlanceModifier.defaultWeight()) {
                         W("Biegi", 10, COLOR_TEXT_MUTED)
-                        W("${d.weeklyRuns}", 22, bold = true)
+                        W("${d.weeklyRuns}", 21, bold = true)
                     }
                     if (tall || size.width >= 270.dp) {
                         Column(modifier = GlanceModifier.defaultWeight()) {
                             W("Średnio", 10, COLOR_TEXT_MUTED)
-                            W("${d.avgKm} km", 22, bold = true)
+                            W("${d.avgKm} km", 21, bold = true)
                         }
                     }
                 }
-                if (tall) {
-                    Spacer(GlanceModifier.height(8.dp))
+                Spacer(GlanceModifier.defaultWeight())
+                Box(
+                    modifier = GlanceModifier
+                        .fillMaxWidth()
+                        .cornerRadius(14.dp)
+                        .background(COLOR_PILL_BG)
+                        .padding(horizontal = 10.dp, vertical = if (tall) 8.dp else 6.dp)
+                ) {
+                    Column(modifier = GlanceModifier.fillMaxWidth()) {
+                        Row(
+                            modifier = GlanceModifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.Vertical.CenterVertically
+                        ) {
+                            Column(modifier = GlanceModifier.defaultWeight()) {
+                                W("VO₂max", 9, COLOR_TEXT_MUTED)
+                                Row(verticalAlignment = Alignment.Vertical.CenterVertically) {
+                                    W(d.vo2Text, if (tall) 17 else 15, COLOR_TEXT_PRIMARY, bold = true)
+                                    if (d.vo2DeltaText.isNotBlank()) {
+                                        val dc = if (d.vo2DeltaPositive == true) Color(0xFF4ADE80) else Color(0xFFF87171)
+                                        Spacer(GlanceModifier.width(5.dp))
+                                        Box(
+                                            modifier = GlanceModifier
+                                                .cornerRadius(6.dp)
+                                                .background(cp(dc.copy(alpha = 0.22f)))
+                                                .padding(horizontal = 4.dp, vertical = 1.dp)
+                                        ) {
+                                            W(d.vo2DeltaText, 9, cp(dc), bold = true)
+                                        }
+                                    }
+                                }
+                            }
+                            Column(horizontalAlignment = Alignment.Horizontal.End) {
+                                W("Postęp celu · ${d.weeklyKm}/${d.weeklyTargetKm} km", 9, COLOR_TEXT_MUTED)
+                                Row(verticalAlignment = Alignment.Vertical.CenterVertically) {
+                                    W("${d.weeklyProgressPct}%", if (tall) 15 else 13, progressColor, bold = true)
+                                    if (d.marathonShapePct > 0 || d.ctl > 0) {
+                                        val shapeLabel = if (d.ctl > 0) {
+                                            val deltaPart = if (d.ctlDelta7Text.isNotBlank()) " (${d.ctlDelta7Text})" else ""
+                                            " · CTL ${d.ctl}$deltaPart"
+                                        } else {
+                                            " · Forma ${d.marathonShapePct}%"
+                                        }
+                                        W(shapeLabel, 10, COLOR_TEXT_SECONDARY)
+                                    }
+                                }
+                            }
+                        }
+                        Spacer(GlanceModifier.height(if (tall) 6.dp else 4.dp))
+                        WeeklyProgressBar(d.weeklyProgressPct)
+                    }
+                }
+                if (extraTall && d.weeklyDailyKm.size == 7) {
+                    Spacer(GlanceModifier.height(6.dp))
+                    val dayNames = listOf("Pn", "Wt", "Śr", "Cz", "Pt", "So", "Nd")
+                    val maxKm = (d.weeklyDailyKm.maxOrNull() ?: 0.0).coerceAtLeast(1.0)
                     Box(
                         modifier = GlanceModifier
                             .fillMaxWidth()
                             .cornerRadius(12.dp)
                             .background(COLOR_PILL_BG)
-                            .padding(horizontal = 10.dp, vertical = 7.dp)
+                            .padding(horizontal = 8.dp, vertical = 6.dp)
                     ) {
-                        Row(verticalAlignment = Alignment.Vertical.CenterVertically) {
-                            Image(
-                                provider = ImageProvider(R.drawable.ic_widget_clock),
-                                contentDescription = "Okno biegowe",
-                                modifier = GlanceModifier.size(16.dp)
-                            )
-                            Spacer(GlanceModifier.width(6.dp))
-                            Column(modifier = GlanceModifier.defaultWeight()) {
-                                W("Okno dziś: ${d.runner.windowTime} · ${d.runner.statusBadge}", 11, COLOR_TEXT_PRIMARY, bold = true)
-                                W("${d.temp}°C · ${d.condText} · wiatr ${d.windKph} km/h", 10, COLOR_TEXT_TELEMETRY)
+                        Row(
+                            modifier = GlanceModifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.Vertical.Bottom
+                        ) {
+                            d.weeklyDailyKm.forEachIndexed { idx, km ->
+                                val isToday = idx == d.todayWeekdayIndex
+                                val frac = (km / maxKm).toFloat().coerceIn(0f, 1f)
+                                val barDp = if (km <= 0.05) 3 else (4 + (frac * 20f).roundToInt()).coerceIn(4, 24)
+                                val barColor = when {
+                                    km <= 0.05 -> Color(0x28FFFFFF)
+                                    isToday -> Color(0xFF4ADE80)
+                                    else -> Color(0xFF38BDF8)
+                                }
+                                Column(
+                                    modifier = GlanceModifier.defaultWeight(),
+                                    horizontalAlignment = Alignment.Horizontal.CenterHorizontally,
+                                    verticalAlignment = Alignment.Vertical.Bottom
+                                ) {
+                                    if (km >= 0.5) {
+                                        W("${km.roundToInt()}", 8, if (isToday) COLOR_TEXT_PRIMARY else COLOR_TEXT_MUTED, bold = isToday)
+                                    }
+                                    Box(
+                                        modifier = GlanceModifier
+                                            .width(12.dp)
+                                            .height(barDp.dp)
+                                            .background(cp(barColor))
+                                            .cornerRadius(3.dp)
+                                    ) {}
+                                    Spacer(GlanceModifier.height(2.dp))
+                                    W(
+                                        dayNames[idx],
+                                        8,
+                                        if (isToday) COLOR_BRAND_ACCENT else COLOR_TEXT_MUTED,
+                                        bold = isToday
+                                    )
+                                }
                             }
                         }
                     }
-                } else {
-                    Spacer(GlanceModifier.defaultWeight())
                 }
             }
         }

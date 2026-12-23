@@ -1,3 +1,12 @@
 <resources>
     <string name="app_name">MeteoRun</string>
+    <string name="widget_desc_weather">Teraz, wiatr, ciśnienie, alerty RCB/IMGW i kolejne godziny (4×2)</string>
+    <string name="widget_desc_daily">Pogoda teraz, min/max, zachód słońca oraz prognoza na 5 dni (4×2)</string>
+    <string name="widget_desc_hourly">Pasek najbliższych godzin z temperaturą, opadem i wiatrem (4×1)</string>
+    <string name="widget_desc_mini">Kompaktowy: ikona, temperatura i kropka alertu (1×1 / 2×1 / 2×2)</string>
+    <string name="widget_desc_air">Pogoda, jakość powietrza (AQI), PM2.5, PM10 i alerty (4×2)</string>
+    <string name="widget_desc_runner">Ocena warunków biegowych, najlepsze okno dnia i pogoda (4×2)</string>
+    <string name="widget_desc_run_window">Najlepsza godzina biegu, wynik oraz zalecany ubiór (2×2 / 4×2)</string>
+    <string name="widget_desc_run_week">Dystans, słupki Pn–Nd, VO₂max, postęp celu i CTL (4×2)</string>
+    <string name="widget_desc_sun">Widnokrąg ze słońcem, czas do zmroku, UV, punkt rosy i ciśnienie (2×2 / 4×2)</string>
 </resources>

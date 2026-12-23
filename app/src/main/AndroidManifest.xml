@@ -32,7 +32,7 @@
 
         <receiver
             android:name=".widget.MeteoWeatherWidgetReceiver"
-            android:label="MeteoRun · Pogoda"
+            android:label="Pogoda · Teraz i godziny"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
@@ -44,7 +44,7 @@
 
         <receiver
             android:name=".widget.MeteoRunnerWidgetReceiver"
-            android:label="MeteoRun · Biegacz"
+            android:label="Biegacz · Wynik i okno"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
@@ -56,7 +56,7 @@
 
         <receiver
             android:name=".widget.MeteoAirWidgetReceiver"
-            android:label="MeteoRun · Pogoda + powietrze"
+            android:label="Powietrze · PM2.5 i PM10"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
@@ -68,7 +68,7 @@
 
         <receiver
             android:name=".widget.MeteoMiniWidgetReceiver"
-            android:label="MeteoRun · Pogoda mini"
+            android:label="Pogoda · Mini z alertem"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
@@ -80,7 +80,7 @@
 
         <receiver
             android:name=".widget.MeteoRunWindowWidgetReceiver"
-            android:label="MeteoRun · Biegacz: okno biegowe"
+            android:label="Biegacz · Okno i ubiór"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
@@ -92,7 +92,7 @@
 
         <receiver
             android:name=".widget.MeteoRunWeekWidgetReceiver"
-            android:label="MeteoRun · Biegacz: tydzień"
+            android:label="Biegacz · Tydzień i VO₂max"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
@@ -104,7 +104,7 @@
 
         <receiver
             android:name=".widget.MeteoHourlyWidgetReceiver"
-            android:label="MeteoRun · Prognoza godzinowa"
+            android:label="Pogoda · Pasek godzin"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
@@ -112,6 +112,30 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/meteo_hourly_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.MeteoDailyWidgetReceiver"
+            android:label="Pogoda · Teraz i 5 dni"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/meteo_daily_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.MeteoSunWidgetReceiver"
+            android:label="Outdoor · Słońce, UV, hPa"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/meteo_sun_widget_info" />
         </receiver>
     </application>
 
