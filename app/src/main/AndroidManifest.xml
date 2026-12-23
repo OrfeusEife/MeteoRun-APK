@@ -137,6 +137,10 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/meteo_sun_widget_info" />
         </receiver>
+
+        <receiver
+            android:name=".data.local.RcbMuteReceiver"
+            android:exported="false" />
     </application>
 
 </manifest>

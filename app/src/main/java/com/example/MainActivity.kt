@@ -57,6 +57,7 @@ import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -107,6 +108,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.local.MeteoSystemNotifier
+import com.example.data.local.NotificationSoundPlayer
 import com.example.data.network.LayoutOrder
 import com.example.domain.RunnerMath
 import com.example.model.MobileTabId
@@ -190,6 +192,7 @@ class MainActivity : ComponentActivity() {
             val requestedNav by pendingExternalNav
             LaunchedEffect(requestedNav) {
                 val nav = requestedNav ?: return@LaunchedEffect
+                NotificationSoundPlayer.stopRcbAlertSound()
                 vm.handleExternalNavigation(
                     tabWire = nav.tabWire,
                     scrollTop = nav.scrollTop,
@@ -283,6 +286,7 @@ fun MeteoRunApp(
     val overlay = state.overlay
     val weather = state.weatherState.weather
     val nowTick = state.weatherState.nowTick
+    val isRcbSoundPlaying by NotificationSoundPlayer.isRcbPlaying.collectAsStateWithLifecycle()
     val spec = remember(weather, nowTick) { resolveAtmosphericSpec(weather, nowTick) }
 
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -561,12 +565,42 @@ fun MeteoRunApp(
                                                         overflow = TextOverflow.Ellipsis
                                                     )
                                                 }
-                                                Text(
-                                                    text = "Zobacz",
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = palette.statusDanger
-                                                )
+                                                if (isRcbSoundPlaying) {
+                                                    Surface(
+                                                        onClick = { NotificationSoundPlayer.stopRcbAlertSound() },
+                                                        shape = RoundedCornerShape(10.dp),
+                                                        color = palette.statusDanger,
+                                                        modifier = Modifier
+                                                            .heightIn(min = 48.dp)
+                                                            .testTag("rcb_banner_mute_button")
+                                                    ) {
+                                                        Row(
+                                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                        ) {
+                                                            Icon(
+                                                                imageVector = Icons.Default.VolumeOff,
+                                                                contentDescription = "Wycisz syrenę RCB",
+                                                                tint = Color.White,
+                                                                modifier = Modifier.size(16.dp)
+                                                            )
+                                                            Text(
+                                                                text = "Wycisz",
+                                                                style = MaterialTheme.typography.labelMedium,
+                                                                fontWeight = FontWeight.Bold,
+                                                                color = Color.White
+                                                            )
+                                                        }
+                                                    }
+                                                } else {
+                                                    Text(
+                                                        text = "Zobacz",
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = palette.statusDanger
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -694,17 +728,57 @@ fun MeteoRunApp(
                     }
                 }
 
-                // Floating Toast Banner
-                AnimatedVisibility(
-                    visible = overlay.toastMsg != null,
-                    enter = fadeIn(),
-                    exit = fadeOut(),
+                // Floating Toast Banner + RCB Mute Pill
+                Column(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .padding(bottom = if (useNavRail) 24.dp else 96.dp)
+                        .padding(bottom = if (useNavRail) 24.dp else 96.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    overlay.toastMsg?.let { msg ->
-                        ToastBanner(message = msg)
+                    AnimatedVisibility(
+                        visible = isRcbSoundPlaying,
+                        enter = fadeIn(),
+                        exit = fadeOut()
+                    ) {
+                        Surface(
+                            onClick = { NotificationSoundPlayer.stopRcbAlertSound() },
+                            shape = CircleShape,
+                            color = palette.statusDanger,
+                            shadowElevation = 6.dp,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("rcb_floating_mute_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.VolumeOff,
+                                    contentDescription = "Wycisz syrenę RCB",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Text(
+                                    text = "Wycisz syrenę RCB",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White
+                                )
+                            }
+                        }
+                    }
+
+                    AnimatedVisibility(
+                        visible = overlay.toastMsg != null,
+                        enter = fadeIn(),
+                        exit = fadeOut()
+                    ) {
+                        overlay.toastMsg?.let { msg ->
+                            ToastBanner(message = msg)
+                        }
                     }
                 }
             }

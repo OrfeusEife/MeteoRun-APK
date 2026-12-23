@@ -34,13 +34,19 @@ object MeteoSystemNotifier {
 
     const val CHANNEL_ONGOING = "meteorun_ongoing_weather"
     const val CHANNEL_PUSH_ALERTS = "meteorun_push_alerts"
-    const val CHANNEL_RCB_CRITICAL = "meteorun_rcb_critical_v3"
+    const val CHANNEL_RCB_CRITICAL = "meteorun_rcb_critical_v5"
     private const val LEGACY_CHANNEL_RCB_CRITICAL = "meteorun_rcb_critical"
     private const val LEGACY_CHANNEL_RCB_CRITICAL_V2 = "meteorun_rcb_critical_v2"
+    private const val LEGACY_CHANNEL_RCB_CRITICAL_V3 = "meteorun_rcb_critical_v3"
+    private const val LEGACY_CHANNEL_RCB_CRITICAL_V4 = "meteorun_rcb_critical_v4"
 
     const val ONGOING_NOTIFICATION_ID = 4101
     private const val PUSH_NOTIFICATION_BASE_ID = 4200
 
+    const val ACTION_MUTE_RCB = "com.example.meteorun.ACTION_MUTE_RCB"
+    const val EXTRA_NOTIFICATION_ID = "extra_notification_id"
+    const val EXTRA_MUTE_TITLE = "extra_mute_title"
+    const val EXTRA_MUTE_MESSAGE = "extra_mute_message"
     const val EXTRA_OPEN_TAB = "extra_open_tab"
     const val EXTRA_SCROLL_TOP = "extra_scroll_top"
     const val EXTRA_OPEN_ALERT_KEY = "extra_open_alert_key"
@@ -57,6 +63,23 @@ object MeteoSystemNotifier {
         } else {
             true
         }
+    }
+
+    fun isSystemSilentOrDnd(context: Context): Boolean {
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager
+        if (am != null) {
+            if (am.ringerMode != android.media.AudioManager.RINGER_MODE_NORMAL) return true
+            if (am.getStreamVolume(android.media.AudioManager.STREAM_NOTIFICATION) <= 0) return true
+        }
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+        val filter = nm?.currentInterruptionFilter ?: NotificationManager.INTERRUPTION_FILTER_ALL
+        if (filter == NotificationManager.INTERRUPTION_FILTER_PRIORITY ||
+            filter == NotificationManager.INTERRUPTION_FILTER_NONE ||
+            filter == NotificationManager.INTERRUPTION_FILTER_ALARMS
+        ) {
+            return true
+        }
+        return false
     }
 
     fun ensureChannels(context: Context) {
@@ -92,6 +115,8 @@ object MeteoSystemNotifier {
 
         runCatching { nm.deleteNotificationChannel(LEGACY_CHANNEL_RCB_CRITICAL) }
         runCatching { nm.deleteNotificationChannel(LEGACY_CHANNEL_RCB_CRITICAL_V2) }
+        runCatching { nm.deleteNotificationChannel(LEGACY_CHANNEL_RCB_CRITICAL_V3) }
+        runCatching { nm.deleteNotificationChannel(LEGACY_CHANNEL_RCB_CRITICAL_V4) }
 
         val rcbSoundUri = Uri.parse(
             "${ContentResolver.SCHEME_ANDROID_RESOURCE}://${context.packageName}/${R.raw.rcb_alert}"
@@ -101,12 +126,13 @@ object MeteoSystemNotifier {
             "Alerty RCB (syrena)",
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
-            description = "Ważne komunikaty bezpieczeństwa i alerty RCB z powtarzaną syreną aż do odczytania lub odrzucenia."
+            description = "Alerty RCB z dedykowaną syreną i przyciskiem Wycisz — automatycznie wycisza się w trybie cichym i Nie przeszkadzać."
             enableVibration(true)
             vibrationPattern = longArrayOf(0, 600, 250, 600, 250, 800)
+            setBypassDnd(false)
             lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
             val audioAttrs = android.media.AudioAttributes.Builder()
-                .setUsage(android.media.AudioAttributes.USAGE_ALARM)
+                .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION)
                 .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
                 .build()
             setSound(rcbSoundUri, audioAttrs)
@@ -351,6 +377,7 @@ object MeteoSystemNotifier {
 
         val notificationId = PUSH_NOTIFICATION_BASE_ID + ((signature.hashCode() and 0x7FFF) % 500)
         val channelId = if (isRcb) CHANNEL_RCB_CRITICAL else CHANNEL_PUSH_ALERTS
+        val playAudio = soundEnabled && !(isRcb && isSystemSilentOrDnd(context))
 
         val builder = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(R.drawable.ic_stat_weather)
@@ -358,33 +385,80 @@ object MeteoSystemNotifier {
             .setContentText(message)
             .setStyle(NotificationCompat.BigTextStyle().bigText(message))
             .setAutoCancel(true)
-            .setSilent(!soundEnabled)
-            .setOnlyAlertOnce(!isRcb)
+            .setSilent(!playAudio)
+            .setOnlyAlertOnce(!isRcb || !playAudio)
             .setPriority(if (urgent || isRcb) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
-            .setCategory(
-                when {
-                    isRcb -> NotificationCompat.CATEGORY_ALARM
-                    urgent -> NotificationCompat.CATEGORY_EVENT
-                    else -> NotificationCompat.CATEGORY_RECOMMENDATION
-                }
-            )
+            .setCategory(if (urgent && !isRcb) NotificationCompat.CATEGORY_EVENT else NotificationCompat.CATEGORY_RECOMMENDATION)
             .setVisibility(if (isRcb) NotificationCompat.VISIBILITY_PUBLIC else NotificationCompat.VISIBILITY_PRIVATE)
             .setContentIntent(buildMainPendingIntent(context, openTabWire, alertKey, alertTitle, noticeTitle, noticeMessage))
 
-        if (isRcb && soundEnabled) {
+        if (isRcb && playAudio) {
             val rcbSoundUri = Uri.parse(
                 "${ContentResolver.SCHEME_ANDROID_RESOURCE}://${context.packageName}/${R.raw.rcb_alert}"
             )
-            builder.setSound(rcbSoundUri, android.media.AudioManager.STREAM_ALARM)
+            builder.setSound(rcbSoundUri, android.media.AudioManager.STREAM_NOTIFICATION)
+
+            val muteIntent = Intent(context, RcbMuteReceiver::class.java).apply {
+                action = ACTION_MUTE_RCB
+                putExtra(EXTRA_NOTIFICATION_ID, notificationId)
+                putExtra(EXTRA_MUTE_TITLE, title)
+                putExtra(EXTRA_MUTE_MESSAGE, message)
+                putExtra(EXTRA_OPEN_TAB, openTabWire)
+                putExtra(EXTRA_OPEN_ALERT_KEY, alertKey)
+                putExtra(EXTRA_OPEN_ALERT_TITLE, alertTitle)
+                putExtra(EXTRA_NOTICE_TITLE, noticeTitle)
+                putExtra(EXTRA_NOTICE_MESSAGE, noticeMessage)
+            }
+            val mutePendingIntent = PendingIntent.getBroadcast(
+                context,
+                notificationId,
+                muteIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            builder.addAction(R.drawable.ic_stat_weather, "Wycisz", mutePendingIntent)
         }
 
         val notification = builder.build()
-        if (isRcb && soundEnabled) {
+        if (isRcb && playAudio) {
             notification.flags = notification.flags or android.app.Notification.FLAG_INSISTENT
         }
 
         runCatching {
             NotificationManagerCompat.from(context).notify(notificationId, notification)
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    fun silenceRcbNotification(
+        context: Context,
+        notificationId: Int,
+        title: String,
+        message: String,
+        openTabWire: String? = "warnings",
+        alertKey: String? = null,
+        alertTitle: String? = null,
+        noticeTitle: String? = null,
+        noticeMessage: String? = null
+    ) {
+        val manager = NotificationManagerCompat.from(context)
+        runCatching { manager.cancel(notificationId) }
+        if (title.isBlank() || !hasNotificationPermission(context)) return
+        ensureChannels(context)
+        val silentNotification = NotificationCompat.Builder(context, CHANNEL_RCB_CRITICAL)
+            .setSmallIcon(R.drawable.ic_stat_weather)
+            .setContentTitle(title)
+            .setContentText(message)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(message))
+            .setAutoCancel(true)
+            .setSilent(true)
+            .setOnlyAlertOnce(true)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_RECOMMENDATION)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setContentIntent(buildMainPendingIntent(context, openTabWire, alertKey, alertTitle, noticeTitle, noticeMessage))
+            .build()
+        runCatching {
+            manager.notify(notificationId, silentNotification)
         }
     }
 }

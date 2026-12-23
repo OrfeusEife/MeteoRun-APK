@@ -14,6 +14,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.math.PI
@@ -62,24 +65,34 @@ object NotificationSoundPlayer {
 
     private const val RCB_REPEAT_COUNT = 3
 
+    private val _isRcbPlaying = MutableStateFlow(false)
+    val isRcbPlaying: StateFlow<Boolean> = _isRcbPlaying.asStateFlow()
+
     fun stopRcbAlertSound() {
+        currentJob?.cancel()
+        currentJob = null
         runCatching {
             activeRcbPlayer?.stop()
             activeRcbPlayer?.release()
         }
         activeRcbPlayer = null
+        _isRcbPlaying.value = false
     }
 
     fun playRcbAlertSound(context: Context? = appContext) {
         val ctx = context?.applicationContext ?: return
-        currentJob?.cancel()
         stopRcbAlertSound()
+        if (MeteoSystemNotifier.isSystemSilentOrDnd(ctx)) {
+            return
+        }
+        _isRcbPlaying.value = true
         currentJob = scope.launch {
             try {
                 val player = MediaPlayer()
                 val resFd = ctx.resources.openRawResourceFd(R.raw.rcb_alert)
                 if (resFd == null) {
                     player.release()
+                    _isRcbPlaying.value = false
                     play(NotificationSoundPreset.ALERT, NotificationSeverity.DANGER, force = true)
                     return@launch
                 }
@@ -88,7 +101,7 @@ object NotificationSoundPlayer {
                 }
                 player.setAudioAttributes(
                     AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_ALARM)
+                        .setUsage(AudioAttributes.USAGE_NOTIFICATION)
                         .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                         .build()
                 )
@@ -101,20 +114,40 @@ object NotificationSoundPlayer {
                             mp.start()
                         }.onFailure {
                             runCatching { mp.release() }
-                            if (activeRcbPlayer === mp) activeRcbPlayer = null
+                            if (activeRcbPlayer === mp) {
+                                activeRcbPlayer = null
+                                _isRcbPlaying.value = false
+                            }
                         }
                     } else {
                         runCatching { mp.release() }
-                        if (activeRcbPlayer === mp) activeRcbPlayer = null
+                        if (activeRcbPlayer === mp) {
+                            activeRcbPlayer = null
+                            _isRcbPlaying.value = false
+                        }
                     }
                 }
                 player.setOnErrorListener { mp, _, _ ->
                     runCatching { mp.release() }
-                    if (activeRcbPlayer === mp) activeRcbPlayer = null
+                    if (activeRcbPlayer === mp) {
+                        activeRcbPlayer = null
+                        _isRcbPlaying.value = false
+                    }
                     true
+                }
+                if (!isActive) {
+                    runCatching { player.release() }
+                    _isRcbPlaying.value = false
+                    return@launch
                 }
                 activeRcbPlayer = player
                 player.prepare()
+                if (!isActive) {
+                    runCatching { player.release() }
+                    if (activeRcbPlayer === player) activeRcbPlayer = null
+                    _isRcbPlaying.value = false
+                    return@launch
+                }
                 player.start()
             } catch (e: Exception) {
                 Log.w(TAG, "RCB alert sound playback failed", e)

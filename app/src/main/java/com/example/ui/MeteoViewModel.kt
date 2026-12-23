@@ -890,6 +890,7 @@ class MeteoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openRcbAlert(alertKey: String, alertTitle: String) {
+        NotificationSoundPlayer.stopRcbAlertSound()
         overlayState.update { cur ->
             cur.copy(
                 activeTab = MobileTabId.WARNINGS,
@@ -908,6 +909,7 @@ class MeteoViewModel(application: Application) : AndroidViewModel(application) {
         noticeTitle: String? = null,
         noticeMessage: String? = null
     ) {
+        NotificationSoundPlayer.stopRcbAlertSound()
         if (!noticeTitle.isNullOrBlank()) {
             overlayState.update { cur ->
                 cur.copy(
