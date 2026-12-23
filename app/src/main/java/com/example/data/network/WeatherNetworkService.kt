@@ -1092,9 +1092,15 @@ object WeatherNetworkService {
                 if (isValidTimeZoneId(it)) it else resolveEffectiveTzId(coords)
             }
             val localtime = locObj?.optString("localtime", "") ?: ""
-            val name = locObj?.optString("name").takeIf { !it.isNullOrBlank() } ?: coords.name
-            val region = locObj?.optString("region").takeIf { !it.isNullOrBlank() } ?: coords.region
-            val country = locObj?.optString("country").takeIf { !it.isNullOrBlank() } ?: coords.country
+            val name = coords.name.takeIf { it.isNotBlank() && it != "Moja lokalizacja" }
+                ?: locObj?.optString("name")?.takeIf { it.isNotBlank() }
+                ?: coords.name
+            val region = coords.region.takeIf { it.isNotBlank() }
+                ?: locObj?.optString("region")?.takeIf { it.isNotBlank() }
+                ?: ""
+            val country = coords.country.takeIf { it.isNotBlank() }
+                ?: locObj?.optString("country")?.takeIf { it.isNotBlank() }
+                ?: ""
 
             val isDayInt = curObj.optInt("is_day", 1)
             val condObj = curObj.optJSONObject("condition")
