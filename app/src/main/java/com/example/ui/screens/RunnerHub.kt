@@ -331,7 +331,7 @@ private fun PaceCorrectionCard(
 
     val adjustedSec = baseEasySec + paceAdj
     val tip = if (cur != null) {
-        RunnerMath.generateDetailedRunnerTip(condText, cur.tempC, cur.windKph, cur.precipMm, dew, cur.condition.code)
+        RunnerMath.generateDetailedRunnerTip(condText, cur.tempC, cur.windKph, cur.precipMm, dew, cur.condition.code, isDay = cur.isDay == 1)
     } else null
 
     MeteoCard(modifier = Modifier.fillMaxWidth()) {

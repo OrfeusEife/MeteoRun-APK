@@ -497,8 +497,8 @@ object RunnerMath {
     fun getDewPointAnalysis(dp: Double): DewPointAnalysis = when {
         dp < 10 -> DewPointAnalysis("Suche i rześkie", "good", "Niska wilgotność — pot odparowuje swobodnie.")
         dp <= 15 -> DewPointAnalysis("Optymalne", "ok", "Komfortowe warunki termiczne.")
-        dp <= 18 -> DewPointAnalysis("Spowolnione", "warn", "Odczuwalna wilgoć w powietrzu.")
-        else -> DewPointAnalysis("Utrudnione", "bad", "Duchota — pij więcej wody i elektrolitów.")
+        dp <= 18 -> DewPointAnalysis("Lekko duszno", "warn", "Odczuwalna wilgoć — pot odparowuje wolniej.")
+        else -> DewPointAnalysis("Duszno", "bad", "Duchota — chłodzenie jest utrudnione, pij więcej wody i elektrolitów.")
     }
 
     fun getRunningGear(
@@ -547,7 +547,8 @@ object RunnerMath {
         w: Double,
         mm: Double,
         dp: Double,
-        code: Int
+        code: Int,
+        isDay: Boolean = true
     ): RunnerTip {
         return when (getEffectivePrecipLevel(code, cond, mm)) {
             PrecipLevel.STORM -> RunnerTip(
@@ -582,8 +583,16 @@ object RunnerMath {
             )
             else -> when {
                 t > 24 || dp > 19 -> RunnerTip(
-                    "Wysoka temperatura / duchota",
-                    "Pij dużo wody i elektrolitów; zwolnij tempo o 20–30 s/km i wybieraj zacienione trasy.",
+                    when {
+                        t > 24 && dp > 19 -> "Upał i duchota"
+                        t > 24 -> "Wysoka temperatura"
+                        else -> "Duszne powietrze"
+                    },
+                    if (isDay && t > 24) {
+                        "Pij dużo wody i elektrolitów; zwolnij tempo o 20–30 s/km i wybieraj zacienione trasy."
+                    } else {
+                        "Pij dużo wody i elektrolitów; zwolnij tempo o 20–30 s/km i wybieraj przewiewne odcinki."
+                    },
                     "Uzupełnij sód i elektrolity oraz schłodź organizm przed rozciąganiem."
                 )
                 t < -2 -> RunnerTip(
@@ -894,16 +903,16 @@ object RunnerMath {
 
     fun getWindAnalysis(degRaw: Int?, windKph: Double, gustKph: Double?): WindAnalysis {
         val deg = (((degRaw ?: 0) % 360) + 360) % 360
-        data class Dir(val short: String, val full: String, val opp: String)
+        data class Dir(val short: String, val full: String, val opp: String, val plDir: String, val plOpp: String)
         val dirs = listOf(
-            Dir("N", "Północny", "S"),
-            Dir("NE", "Północno-wschodni", "SW"),
-            Dir("E", "Wschodni", "W"),
-            Dir("SE", "Południowo-wschodni", "NW"),
-            Dir("S", "Południowy", "N"),
-            Dir("SW", "Południowo-zachodni", "NE"),
-            Dir("W", "Zachodni", "E"),
-            Dir("NW", "Północno-zachodni", "SE")
+            Dir("N", "Północny", "S", "północ", "południe"),
+            Dir("NE", "Północno-wschodni", "SW", "północny wschód", "południowy zachód"),
+            Dir("E", "Wschodni", "W", "wschód", "zachód"),
+            Dir("SE", "Południowo-wschodni", "NW", "południowy wschód", "północny zachód"),
+            Dir("S", "Południowy", "N", "południe", "północ"),
+            Dir("SW", "Południowo-zachodni", "NE", "południowy zachód", "północny wschód"),
+            Dir("W", "Zachodni", "E", "zachód", "wschód"),
+            Dir("NW", "Północno-zachodni", "SE", "północny zachód", "południowy wschód")
         )
         val info = dirs[((deg / 45.0).roundToInt()) % 8]
         val effectiveGust = max(windKph, gustKph ?: windKph)
@@ -913,10 +922,10 @@ object RunnerMath {
         var advice = "Minimalny opór powietrza — kierunek trasy nie ma dużego znaczenia."
         if (windKph >= 35 || effectiveGust >= 50) {
             statusLabel = "Silny wiatr / porywy"
-            advice = "Rozpocznij pętlę na ${info.short} (pod wiatr), żeby wracać na ${info.opp} z wiatrem w plecy."
+            advice = "Rozpocznij pętlę na ${info.plDir} (pod wiatr), żeby wracać na ${info.plOpp} z wiatrem w plecy."
         } else if (windKph >= 20 || gustDiff >= 15) {
             statusLabel = "Odczuwalny wiatr"
-            advice = "Planuj podbieg lub pierwszą połowę trasy w kierunku ${info.short}, a powrót z wiatrem."
+            advice = "Planuj pierwszą połowę trasy na ${info.plDir} (pod wiatr), a powrót na ${info.plOpp} z wiatrem."
         } else if (windKph >= 10) {
             statusLabel = "Umiarkowany powiew"
             advice = "Przyjemna wentylacja. Lekki opór przy biegu pod wiatr."
@@ -929,10 +938,10 @@ object RunnerMath {
         val (label, tone, guidance) = when (safeAqi) {
             1 -> Triple("Świetne", "lime", "Model wskazuje czyste powietrze — odpowiednie warunki na każdy typ treningu.")
             2 -> Triple("Dobre", "green", "Korzystne warunki z modelu. Osoby szczególnie wrażliwe mogą skrócić najmocniejsze akcenty.")
-            3 -> Triple("Przeciętne", "amber", "Przeciętny indeks US EPA (obejmuje pyły PM oraz ozon O₃ — latem częsty przy słońcu). Wybieraj tereny zielone.")
-            4 -> Triple("Słabe", "orange", "Model wskazuje podwyższone zanieczyszczenie (pyły lub ozon) — rozważ spokojniejsze tempo (Z1/Z2) z dala od ulic.")
-            5 -> Triple("Złe", "red", "Model wskazuje słabą jakość powietrza — ogranicz ciężki wysiłek na zewnątrz lub przenieś trening pod dach.")
-            else -> Triple("Fatalne", "darkred", "Model wskazuje bardzo wysokie zanieczyszczenie — zdecydowanie rozważ trening pod dachem (odczyt modelowy, nie komunikat RSO).")
+            3 -> Triple("Przeciętne", "amber", "Przeciętny indeks US EPA (obejmuje pyły PM oraz ozon O₃ — przy silnym słońcu częściej przez ozon). Wybieraj tereny zielone.")
+            4 -> Triple("Słabe", "orange", "Model wskazuje słabsze powietrze (pyły lub ozon) — rozważ spokojniejsze tempo (Z1/Z2) z dala od ulic.")
+            5 -> Triple("Złe", "red", "Model wskazuje złą jakość powietrza — ogranicz ciężki wysiłek na zewnątrz lub przenieś trening pod dach.")
+            else -> Triple("Fatalne", "darkred", "Model wskazuje fatalną jakość powietrza — zdecydowanie rozważ trening pod dachem (odczyt modelowy, nie komunikat RSO).")
         }
         val pm25Note = when {
             pm25 == null -> "Brak odczytu"
@@ -972,34 +981,42 @@ object RunnerMath {
 
         return when (level) {
             4 -> SmogWarningInfo(
-                4, true, "Bardzo zła", "Bardzo zła", "red",
+                4, true, "Fatalne", "Fatalne", "darkred",
                 if (p10 != null && p10 > 150) "Chwilowe PM10 przekracza 150 µg/m³ (odniesienie do progu alarmowego 24h, ale w modelu jest to wartość chwilowa). Rozważ przeniesienie treningu pod dach."
-                else "Model wskazuje bardzo złą jakość powietrza (indeks US EPA uwzględnia pyły i ozon O₃). Rozważ trening w pomieszczeniu.",
-                pm10RefLabel, "Bardzo zła (model)"
+                else "Model wskazuje fatalną jakość powietrza (indeks US EPA uwzględnia pyły i ozon O₃). Rozważ trening w pomieszczeniu.",
+                pm10RefLabel, "Fatalne (model)"
             )
             3 -> SmogWarningInfo(
-                3, true, "Zła", "Zła", "orange",
+                3, true, "Złe", "Złe", "red",
                 if (p10 != null && p10 > 100) "Chwilowe PM10 przekracza 100 µg/m³ (odniesienie do poziomu informowania 24h — wartość chwilowa, nie dobowa). Ogranicz mocny wysiłek na zewnątrz."
                 else "Model wskazuje złą jakość powietrza (pyły PM lub ozon O₃). Ogranicz intensywność do spokojnego biegu lub wybierz bieżnię.",
-                pm10RefLabel, "Zła (model)"
+                pm10RefLabel, "Złe (model)"
             )
             2 -> SmogWarningInfo(
-                2, true, "Podwyższona", "Podwyższona", "amber",
+                2, true, "Słabe", "Słabe", "orange",
                 if (p10 != null && p10 > 50) "Chwilowe PM10 przekracza 50 µg/m³ (odniesienie do poziomu dopuszczalnego 24h). Wybieraj parki lub las z dala od ruchu ulicznego."
-                else "Model wskazuje podwyższone zanieczyszczenie powietrza (PM2.5/PM10 lub ozon O₃). Wrażliwe osoby powinny złagodzić tempo.",
-                pm10RefLabel, "Podwyższona (model)"
+                else "Model wskazuje słabsze powietrze (PM2.5/PM10 lub ozon O₃). Wrażliwe osoby powinny złagodzić tempo.",
+                pm10RefLabel, "Słabe (model)"
             )
             1 -> SmogWarningInfo(
-                1, true, "Umiarkowana", "Umiarkowana", "amber",
-                if (isDustLow) "Indeks US EPA jest umiarkowany przy niskich pyłach — może go podnosić ozon (O₃) lub inne gazy, zwłaszcza latem. Dobry czas na spokojny bieg w cieniu."
-                else "Umiarkowana jakość powietrza w ocenie modelu. Wrażliwi biegacze powinni unikać ruchliwych arterii.",
-                pm10RefLabel, "Umiarkowana (model)"
+                1, true, "Przeciętne", "Przeciętne", "amber",
+                if (isDustLow) "Indeks US EPA jest przeciętny przy niskich pyłach — może go podnosić ozon (O₃) lub inne gazy (np. przy silnym słońcu). Wybieraj spokojny bieg z dala od ruchliwych ulic."
+                else "Przeciętna jakość powietrza w ocenie modelu. Wrażliwi biegacze powinni unikać ruchliwych arterii.",
+                pm10RefLabel, "Przeciętne (model)"
             )
-            else -> SmogWarningInfo(
-                0, false, "Dobra", "Dobra", "emerald",
-                "Model wskazuje dobrą jakość powietrza — niskie stężenia pyłów PM2.5/PM10 i brak podwyższonego indeksu US EPA.",
-                pm10RefLabel, "Dobra (model)"
-            )
+            else -> if (safeAqi <= 1 && (p10 == null || p10 <= 25) && (p25 == null || p25 <= 10)) {
+                SmogWarningInfo(
+                    0, false, "Świetne", "Świetne", "lime",
+                    "Model wskazuje świetną jakość powietrza — bardzo niskie stężenia pyłów PM2.5/PM10.",
+                    pm10RefLabel, "Świetne (model)"
+                )
+            } else {
+                SmogWarningInfo(
+                    0, false, "Dobre", "Dobre", "green",
+                    "Model wskazuje dobrą jakość powietrza — niskie stężenia pyłów PM2.5/PM10 i brak podwyższonego indeksu US EPA.",
+                    pm10RefLabel, "Dobre (model)"
+                )
+            }
         }
     }
 
@@ -1058,7 +1075,9 @@ object RunnerMath {
         }
 
         val weatherImpactNote = when {
-            tempC >= 24 || dewPointC >= 17 -> "Wysoka temperatura i duszne powietrze mocno podnoszą potliwość oraz zapotrzebowanie na sód."
+            tempC >= 24 && dewPointC >= 17 -> "Wysoka temperatura i duszne powietrze mocno podnoszą potliwość oraz zapotrzebowanie na sód."
+            tempC >= 24 -> "Wysoka temperatura przyspiesza pocenie i zapotrzebowanie na płyny oraz sód."
+            dewPointC >= 17 -> "Duszne powietrze utrudnia odparowanie potu — pamiętaj o wodzie i elektrolitach."
             tempC >= 18 && isDay && uv >= 6 -> "Silne nasłonecznienie (UV) przyspiesza nagrzewanie organizmu i stratę płynów mimo umiarkowanej temperatury."
             tempC <= 3 -> if (humidityPct != null && humidityPct <= 55) "Zimne i suche powietrze zmniejsza potliwość, ale zwiększa utratę wody przez oddychanie." else "Chłód ogranicza pocenie — po treningu warto uzupełnić ciepłe płyny z elektrolitami."
             humidityPct != null && humidityPct >= 80 -> "Wysoka wilgotność utrudnia odparowanie potu — chłodzenie organizmu jest mniej wydajne."
@@ -1088,7 +1107,7 @@ object RunnerMath {
         val (headlamp, tone, desc) = when {
             !isDay -> Triple("Zalecana czołówka i odblaski", "amber", "Po zmroku lub przed świtem włącz lampkę czołową i załóż elementy odblaskowe.")
             vis < 3 || precipMm >= 2 -> Triple("Ograniczona widoczność", "orange", "Widoczność ${String.format(Locale.US, "%.1f", vis)} km — wybierz jasną odzież lub kamizelkę odblaskową.")
-            cloud >= 85 -> Triple("Mocne zachmurzenie", "sky", "Pełne zachmurzenie przyciemnia leśne ścieżki — na zmierzchu przyda się lampka.")
+            cloud >= 85 -> Triple("Mocne zachmurzenie", "sky", "Pełne zachmurzenie przyciemnia leśne ścieżki — o zmierzchu przyda się lampka.")
             else -> Triple("Dobra widoczność", "emerald", "Warunki optyczne sprzyjają szybkiemu bieganiu bez dodatkowego oświetlenia.")
         }
         return VisibilityAnalysis("${String.format(Locale.US, "%.1f", vis)} km", "$cloud%", headlamp, tone, desc)
