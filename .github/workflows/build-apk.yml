@@ -18,20 +18,13 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-          cache: 'gradle'  # Włącza buforowanie Gradle
-
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
 
       - name: Create debug keystore
-        run: |
-          mkdir -p "$HOME/.android"
-          keytool -genkeypair \
-            -keystore "$HOME/.android/debug.keystore" \
-            -storepass android -keypass android \
-            -alias androiddebugkey \
-            -keyalg RSA -keysize 2048 -validity 10000 \
-            -dname "CN=Android Debug,O=Android,C=US"
+        run: >
+          keytool -genkeypair -keystore debug.keystore
+          -storepass android -keypass android -alias androiddebugkey
+          -keyalg RSA -keysize 2048 -validity 10000
+          -dname "CN=Android Debug,O=Android,C=US"
 
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
@@ -39,8 +32,7 @@ jobs:
       - name: Build debug APK
         run: |
           set -o pipefail
-          exec > >(tee -a build.log) 2>&1
-          ./gradlew assembleDebug --no-daemon
+          ./gradlew assembleDebug --no-daemon 2>&1 | tee build.log
 
       - name: Show build errors
         if: failure()
