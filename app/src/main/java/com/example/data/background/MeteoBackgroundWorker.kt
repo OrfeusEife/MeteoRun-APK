@@ -2,10 +2,15 @@ package com.example.data.background
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.AlarmManager
+import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Build
+import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import androidx.work.Constraints
@@ -15,7 +20,6 @@ import androidx.work.ExistingWorkPolicy
 import androidx.work.ForegroundInfo
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
-import androidx.work.OutOfQuotaPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
@@ -302,7 +306,7 @@ class MeteoBackgroundWorker(
 
         if (hasCoarse || hasFine) {
             val fused = LocationServices.getFusedLocationProviderClient(applicationContext)
-            val current = withTimeoutOrNull(4500L) {
+            val current = withTimeoutOrNull(8000L) {
                 suspendCancellableCoroutine { cont ->
                     val cts = CancellationTokenSource()
                     cont.invokeOnCancellation { cts.cancel() }
@@ -555,6 +559,20 @@ class MeteoBackgroundWorker(
             Result.success()
         } catch (_: Exception) {
             Result.retry()
+        } finally {
+            runCatching {
+                val refreshedNeeds = MeteoBackgroundScheduler.shouldEnableBackgroundSync(
+                    bgPushEnabled = prefs.bgPushEnabled,
+                    ongoingStatusEnabled = prefs.ongoingStatusEnabled,
+                    statusBarTempEnabled = prefs.statusBarTempEnabled,
+                    hasActiveWidgets = MeteoBackgroundScheduler.hasActiveWidgets(applicationContext)
+                )
+                if (refreshedNeeds) {
+                    MeteoBackgroundScheduler.scheduleBackupAlarm(applicationContext, prefs.bgCheckIntervalMinutes)
+                } else {
+                    MeteoBackgroundScheduler.cancelBackupAlarm(applicationContext)
+                }
+            }
         }
     }
 }
@@ -563,8 +581,58 @@ object MeteoBackgroundScheduler {
 
     private const val PERIODIC_WORK_NAME = "meteorun_background_weather_sync"
     private const val IMMEDIATE_WORK_NAME = "meteorun_background_weather_now"
+    const val ACTION_ALARM_REFRESH = "com.example.meteorun.ACTION_ALARM_REFRESH"
+    private const val ALARM_REQUEST_CODE = 7412
 
     val INTERVAL_OPTIONS_MIN = listOf(15, 30, 60, 180)
+
+    fun hasBackgroundLocation(context: Context): Boolean {
+        val hasForeground = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.ACCESS_COARSE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED ||
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.ACCESS_FINE_LOCATION
+            ) == PackageManager.PERMISSION_GRANTED
+        if (!hasForeground) return false
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.ACCESS_BACKGROUND_LOCATION
+            ) == PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+    }
+
+    private fun buildAlarmPendingIntent(context: Context): PendingIntent {
+        val intent = Intent(context.applicationContext, MeteoRefreshReceiver::class.java).apply {
+            action = ACTION_ALARM_REFRESH
+        }
+        return PendingIntent.getBroadcast(
+            context.applicationContext,
+            ALARM_REQUEST_CODE,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    fun scheduleBackupAlarm(context: Context, intervalMinutes: Int) {
+        val am = context.applicationContext.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+        val safeIntervalMs = intervalMinutes.coerceAtLeast(15).toLong() * 60_000L
+        val triggerAtMs = SystemClock.elapsedRealtime() + safeIntervalMs
+        val pi = buildAlarmPendingIntent(context)
+        runCatching {
+            am.cancel(pi)
+            am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAtMs, pi)
+        }
+    }
+
+    fun cancelBackupAlarm(context: Context) {
+        val am = context.applicationContext.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+        runCatching { am.cancel(buildAlarmPendingIntent(context)) }
+    }
 
     fun hasActiveWidgets(context: Context): Boolean {
         val appWidgetManager = runCatching { AppWidgetManager.getInstance(context.applicationContext) }.getOrNull() ?: return false
@@ -627,6 +695,7 @@ object MeteoBackgroundScheduler {
         val wm = WorkManager.getInstance(context.applicationContext)
         if (!enabled) {
             wm.cancelUniqueWork(PERIODIC_WORK_NAME)
+            cancelBackupAlarm(context)
             return
         }
 
@@ -647,6 +716,7 @@ object MeteoBackgroundScheduler {
             ExistingPeriodicWorkPolicy.UPDATE,
             request
         )
+        scheduleBackupAlarm(context, intervalMinutes)
     }
 
     fun triggerImmediateCheck(context: Context) {
@@ -657,7 +727,6 @@ object MeteoBackgroundScheduler {
 
         val request = OneTimeWorkRequestBuilder<MeteoBackgroundWorker>()
             .setConstraints(constraints)
-            .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
             .build()
 
         wm.enqueueUniqueWork(

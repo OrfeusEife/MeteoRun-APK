@@ -1,8 +1,19 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
+import android.os.PowerManager
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -45,6 +56,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -66,7 +78,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.res.painterResource
 import com.example.R
 import kotlin.math.roundToInt
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -74,6 +88,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
@@ -1316,6 +1331,179 @@ private fun AppearanceSettingsTab(
                 checked = prefs.statusBarTempEnabled,
                 onCheckedChange = onToggleStatusBarTemp,
                 modifier = Modifier.testTag("status_bar_temp_switch")
+            )
+        }
+
+        HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = palette.borderSubtle)
+
+        val ctx = LocalContext.current
+        val lifecycleOwner = LocalLifecycleOwner.current
+        var permTick by remember { mutableIntStateOf(0) }
+        var showBgLocDisclosure by remember { mutableStateOf(false) }
+
+        DisposableEffect(lifecycleOwner) {
+            val observer = LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_RESUME) {
+                    permTick++
+                }
+            }
+            lifecycleOwner.lifecycle.addObserver(observer)
+            onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        }
+
+        val hasFgLocation = remember(permTick) {
+            ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+                ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        }
+        val hasBgLocation = remember(permTick) {
+            MeteoBackgroundScheduler.hasBackgroundLocation(ctx)
+        }
+        val isIgnoringBatteryOpt = remember(permTick) {
+            val pm = ctx.getSystemService(Context.POWER_SERVICE) as? PowerManager
+            pm?.isIgnoringBatteryOptimizations(ctx.packageName) == true
+        }
+
+        val openAppSettings = {
+            runCatching {
+                val i = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                    data = Uri.fromParts("package", ctx.packageName, null)
+                }
+                ctx.startActivity(i)
+            }
+        }
+
+        val bgLocLauncher = rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.RequestPermission()
+        ) {
+            permTick++
+        }
+
+        val fgLocLauncher = rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.RequestMultiplePermissions()
+        ) {
+            permTick++
+            val fgNow = ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+                ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+            if (fgNow && !MeteoBackgroundScheduler.hasBackgroundLocation(ctx)) {
+                showBgLocDisclosure = true
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                Text(
+                    text = "Stała lokalizacja w tle (widgety)",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = palette.textPrimary
+                )
+                Text(
+                    text = when {
+                        hasBgLocation -> "Aktywna (Zezwalaj zawsze) — widgety same zmieniają miasto po przemieszczeniu."
+                        hasFgLocation -> "Tylko w aplikacji — włącz „Zezwalaj zawsze”, aby widgety aktualizowały miasto w tle."
+                        else -> "Brak zgody na lokalizację — włącz, aby automatycznie dopasowywać miasto."
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = when {
+                        hasBgLocation -> palette.statusGood
+                        hasFgLocation -> palette.statusWarn
+                        else -> palette.textMuted
+                    }
+                )
+            }
+            OutlinedButton(
+                onClick = {
+                    when {
+                        hasBgLocation -> openAppSettings()
+                        !hasFgLocation -> fgLocLauncher.launch(
+                            arrayOf(
+                                Manifest.permission.ACCESS_FINE_LOCATION,
+                                Manifest.permission.ACCESS_COARSE_LOCATION
+                            )
+                        )
+                        else -> showBgLocDisclosure = true
+                    }
+                },
+                modifier = Modifier.testTag("bg_location_button")
+            ) {
+                Text(
+                    text = when {
+                        hasBgLocation -> "Ustawienia"
+                        !hasFgLocation -> "Włącz"
+                        else -> "Zezwól"
+                    },
+                    maxLines = 1
+                )
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                Text(
+                    text = "Bateria i praca w tle (Android / Motorola)",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = palette.textPrimary
+                )
+                Text(
+                    text = if (isIgnoringBatteryOpt) {
+                        "Bez ograniczeń baterii. W Ustawieniach sprawdź też dane w tle i autostart."
+                    } else {
+                        "System ogranicza aplikację w tle — ustaw baterię na „Bez ograniczeń”, aby widgety nie zamarzały."
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (isIgnoringBatteryOpt) palette.statusGood else palette.statusWarn
+                )
+            }
+            OutlinedButton(
+                onClick = { openAppSettings() },
+                modifier = Modifier.testTag("battery_settings_button")
+            ) {
+                Text("Bateria", maxLines = 1)
+            }
+        }
+
+        if (showBgLocDisclosure) {
+            AlertDialog(
+                onDismissRequest = { showBgLocDisclosure = false },
+                title = { Text("Lokalizacja w tle dla widgetów") },
+                text = {
+                    Text(
+                        "MeteoRun pobiera przybliżoną lokalizację w tle tylko podczas okresowego odświeżania pogody i alertów RCB (co 15–180 min), aby widgety automatycznie zmieniały miejscowość podczas podróży. Lokalizacja nie jest śledzona w sposób ciągły ani udostępniana.\n\n" +
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                                "W ustawieniach wybierz: Uprawnienia → Lokalizacja → Zezwalaj zawsze."
+                            } else {
+                                "W kolejnym oknie wybierz „Zezwalaj zawsze”."
+                            }
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            showBgLocDisclosure = false
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                bgLocLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+                            }
+                        }
+                    ) {
+                        Text("Przejdź")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showBgLocDisclosure = false }) {
+                        Text("Anuluj")
+                    }
+                }
             )
         }
 
